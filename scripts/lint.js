@@ -1,0 +1,34 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const root = path.join(__dirname, '..');
+const files = [];
+function walk(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full);
+    else if (entry.name.endsWith('.js')) files.push(full);
+  }
+}
+walk(path.join(root, 'src'));
+walk(path.join(root, 'tests'));
+walk(path.join(root, 'scripts'));
+
+let failed = false;
+for (const file of files) {
+  const result = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
+  if (result.status !== 0) {
+    failed = true;
+    process.stderr.write(result.stderr || `${file} failed syntax check\n`);
+  }
+}
+const src = fs.readFileSync(path.join(root, 'src', 'index.js'), 'utf8') + fs.readFileSync(path.join(root, 'src', 'core', 'agent.js'), 'utf8');
+if (/require\(['"]electron['"]\)/.test(src)) {
+  failed = true;
+  process.stderr.write('generic core must not import electron\n');
+}
+if (failed) process.exit(1);
+console.log(`lint ok: ${files.length} files`);
