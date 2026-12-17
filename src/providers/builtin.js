@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('../acp/acp-proxy');
-const { OpenAiResponsesConnection } = require('../api/openai-responses-connection');
 const { verifyOpenCodeIsolation } = require('./opencode-isolation');
 const {
   resolveAgyBinary, readVersion, agyAcpArgs,
@@ -121,8 +120,6 @@ function unknownCapability() {
  */
 function buildBuiltinProviders({
   settings = () => ({}),
-  secret = () => null,
-  fetchImpl = globalThis.fetch,
   runtimeDir,
   clientInfo = CLIENT_INFO,
   permissionPlugin = null,
@@ -142,20 +139,6 @@ function buildBuiltinProviders({
     trace: traceTo(runtimeDir),
     runtime,
     ...extra,
-  });
-
-  providers.push({
-    id: 'fosta', kind: 'api', label: 'Fosta (Experimental · Third-party)',
-    billing: 'OpenAI-compatible third-party API. Prompt and task data are sent to the Fosta server; local low-sensitivity testing only.',
-    taskInputs: 'embedded',
-    thirdPartyWarning: 'Không dùng cho production, deployment, SSH/VPS, credential, dữ liệu khách hàng hoặc bí mật kinh doanh.',
-    capabilities: { ...unknownCapability(), streaming: false, cancellation: true, sessionResume: false, toolCalls: false, mcp: false, mcpTransports: [], files: true, images: false },
-    async detect() { return { available: !!secret('fosta'), version: 'Responses API' }; },
-    async availability() { return secret('fosta') ? { status: STATUS.AVAILABLE, version: 'Responses API' } : { status: STATUS.AUTH_REQUIRED, reason: 'Chưa cấu hình API Key Fosta.' }; },
-    connect() {
-      const s = settings() || {};
-      return new OpenAiResponsesConnection({ baseUrl: s.fostaBaseUrl, apiKey: secret('fosta'), model: s.fostaModel, fetchImpl });
-    },
   });
 
   providers.push({

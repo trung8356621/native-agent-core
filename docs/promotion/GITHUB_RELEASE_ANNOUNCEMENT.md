@@ -6,7 +6,6 @@ Native Agent Core is a reusable Node.js runtime for native AI agents. It was ext
 
 - `createAgent()` for session create, stream, cancel, resume, and close
 - ACP adapters for OpenCode, Codex, and Antigravity, behind the existing security opt-in
-- Experimental Responses API adapter
 - MCP registration supplied by the host
 - Default-deny permission policy
 - Mock ACP examples that need no API key

@@ -12,6 +12,10 @@
 [![Package](https://img.shields.io/badge/package-0.2.0-informational)](package.json)
 [![npm publish](https://img.shields.io/badge/npm-not%20published-lightgrey)](package.json)
 
+## Scope
+
+Native Agent Core focuses on integrating native AI agent runtimes into applications, including session orchestration, MCP, permission management and portable AI skills. Direct LLM API integrations belong to the host application's provider infrastructure.
+
 ## What problem does it solve?
 
 **Agent runtime.** Native agent CLIs each bring their own process model, login flow, session protocol and tool prompts. Apps that embed them copy the same glue: start the provider, stream events, cancel a turn, register MCP servers, deny unsafe tools. Native Agent Core keeps that runtime in one library.
@@ -23,7 +27,7 @@
 Runtime (0.1.x):
 
 - `createAgent()` for Node.js and Electron hosts; ACP sessions: create, stream, cancel, resume, close
-- Adapters for OpenCode, Codex, Antigravity and an experimental Responses API provider
+- ACP adapters for OpenCode, Codex and Antigravity
 - Consumer-supplied MCP servers, default-deny permission policy, isolation per `appId`
 - Mock ACP provider for demos and tests, no API key
 
@@ -251,7 +255,6 @@ Details: [docs/skill-security.md](docs/skill-security.md).
 | `opencode` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Free models by default. No paid fallback |
 | `openai-codex` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | ChatGPT login only. API keys are not used |
 | `google-antigravity` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Windows 10 decoy check did not pass |
-| `fosta` | Experimental | Responses API | Not supported | Consumer supplies the API key |
 | `anthropic-claude-code` | Policy blocked | Not started | No | Discovery only |
 | `mock-acp` | Test and demo | Fake ACP | HTTP | Not a real model |
 
@@ -279,11 +282,12 @@ Unknown capabilities stay `unknown`. This project is not affiliated with, endors
 - Requirement detection and injection detection are heuristics; the structural guarantees come from the capability registry and the permission policy.
 - GitHub is the only remote source; trees larger than one GitHub listing need a narrower path.
 - One process per store: the filesystem store is atomic per record but has no cross-process lock.
-- The experimental Responses API provider does not stream or resume; Claude Code remains policy-blocked; stdio MCP is off by default.
+- Claude Code remains policy-blocked; stdio MCP is off by default.
+- Skill porting needs a provider that can prove a no-tools session. With OpenCode 2.5.1 free models this is not possible yet (see [Skill Engine](docs/skill-engine.md#porting-isolation-fail-closed)).
 
 ## Documentation
 
-- [Skill Engine](docs/skill-engine.md) · [Native Skill schema](docs/skill-schema.md) · [Skill security](docs/skill-security.md) · [Versioning and updates](docs/skill-versioning.md) · [Adopting 0.2.0](docs/skill-migration.md)
+- [Skill Engine](docs/skill-engine.md) · [Native Skill schema](docs/skill-schema.md) · [Skill security](docs/skill-security.md) · [Versioning and updates](docs/skill-versioning.md) · [Adopting 0.2.0](docs/skill-migration.md) · [Migrating from the removed Responses API provider](docs/MIGRATION_RESPONSES_PROVIDER.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Public API](docs/PUBLIC_API.md) · [Providers](docs/PROVIDERS.md) · [Session lifecycle](docs/SESSION_LIFECYCLE.md)
 - [MCP](docs/MCP_INTEGRATION.md) · [Permissions](docs/PERMISSION_POLICY.md) · [Storage and credentials](docs/STORAGE_AND_CREDENTIALS.md)
 - [Mock terminal demo](docs/DEMO.md) · [Testing](docs/TESTING.md) · [Vietnamese README](README.vi.md)

@@ -8,6 +8,10 @@
 
 > **Import Skill AI của cộng đồng, chuyển chúng về đúng năng lực mà ứng dụng của bạn đang có, và quản lý phiên bản mà không phụ thuộc vào một provider.**
 
+## Phạm vi
+
+Native Agent Core tập trung vào việc tích hợp các native AI agent runtime vào ứng dụng, gồm điều phối session, MCP, quản lý permission và Skill AI dùng lại được. Tích hợp trực tiếp LLM API thuộc về hạ tầng provider của ứng dụng host.
+
 ## Thư viện giải quyết vấn đề gì?
 
 **Agent runtime.** Mỗi native agent CLI có cách khởi động process, đăng nhập, session và hỏi quyền tool riêng. Ứng dụng nhúng các CLI này thường phải copy cùng một lớp kết nối: chạy provider, stream sự kiện, hủy lượt, đăng ký MCP và từ chối tool không an toàn. Native Agent Core giữ lớp đó trong một thư viện.
@@ -19,7 +23,7 @@
 Runtime (0.1.x):
 
 - `createAgent()` cho host Node.js và Electron; session ACP: tạo, stream, hủy, resume, đóng
-- Adapter OpenCode, Codex, Antigravity và provider Responses API thử nghiệm
+- Adapter ACP cho OpenCode, Codex và Antigravity
 - MCP server do consumer cung cấp, permission mặc định deny, cách ly theo `appId`
 - Provider ACP giả để demo và test, không cần API key
 
@@ -106,7 +110,6 @@ Chi tiết: [docs/skill-security.md](docs/skill-security.md).
 | `opencode` | Implemented, security opt-in | Mặc định model miễn phí, không tự chuyển sang trả phí |
 | `openai-codex` | Implemented, security opt-in | Chỉ ChatGPT login, không dùng API key |
 | `google-antigravity` | Implemented, security opt-in | Kiểm tra decoy trên Windows 10 chưa đạt |
-| `fosta` | Experimental | Cần API key do consumer cung cấp, không hỗ trợ MCP |
 | `anthropic-claude-code` | Policy blocked | Không khởi động |
 | `mock-acp` | Test và demo | Không phải model thật |
 

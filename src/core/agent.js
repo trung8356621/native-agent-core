@@ -48,14 +48,12 @@ class NativeAgent extends EventEmitter {
     this.providers = new Map();
     const builtins = options.includeBuiltinProviders === false ? [] : buildBuiltinProviders({
       settings: this.settings,
-      secret: (id) => this.readSecret(id),
       runtimeDir: this.runtimeDir,
       clientInfo: this.clientInfo,
       permissionPlugin: this.permissionPlugin,
       appDataDir: options.appDataDir || this.appId,
       includeMock: !!options.mockAgentPath,
       mockAgentPath: options.mockAgentPath || null,
-      fetchImpl: options.fetchImpl,
     });
     for (const provider of [...builtins, ...(options.providers || [])]) this.registerProvider(provider);
     if (options.provider) this.defaultProviderId = typeof options.provider === 'string' ? options.provider : options.provider.id;

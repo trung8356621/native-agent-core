@@ -7,7 +7,6 @@ const sessionConfig = require('./providers/session-config');
 const quota = require('./providers/quota');
 const { AcpConnection, ProviderError, classify } = require('./acp/acp-client');
 const { AcpProxyConnection } = require('./acp/acp-proxy');
-const { OpenAiResponsesConnection } = require('./api/openai-responses-connection');
 const permission = require('./permission/policy');
 const { McpRegistry } = require('./mcp/registry');
 const storage = require('./storage/memory');
@@ -34,7 +33,6 @@ module.exports = {
   AcpProxyConnection,
   ProviderError,
   classify,
-  OpenAiResponsesConnection,
   permission,
   McpRegistry,
   createMemoryStorage: storage.createMemoryStorage,

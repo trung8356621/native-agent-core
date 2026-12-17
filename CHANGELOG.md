@@ -2,7 +2,9 @@
 
 ## 0.2.0 — Unreleased (release review pending)
 
-Skill Engine (optional, additive). Consumers that do not call it keep the 0.1.1 behavior.
+**Breaking:** the experimental `fosta` provider and the `OpenAiResponsesConnection` Responses API adapter are removed. Native Agent Core focuses on native AI agent runtimes; direct LLM API integrations belong to the host application's provider infrastructure. See [docs/MIGRATION_RESPONSES_PROVIDER.md](docs/MIGRATION_RESPONSES_PROVIDER.md).
+
+Skill Engine (optional, additive). Apart from the removal above, consumers that do not call it keep the 0.1.1 behavior.
 
 - Add `createSkillManager()` to import community skills from public GitHub repositories (pinned to a commit) or local folders, with file hashes, license and author detection, size/count/time limits, safe paths and no code execution.
 - Add discovery of skills, nested skills, agent definitions, references, scripts and runtime requirements, with duplicate, circular and missing-reference diagnostics. No AI call.

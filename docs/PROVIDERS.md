@@ -12,10 +12,6 @@ ACP qua `@agentclientprotocol/codex-acp`. Chỉ ChatGPT. API key bị xóa khỏ
 
 ACP qua `agy acp`. Environment riêng, không dùng thư mục cá nhân `~/.gemini`. Security gate giữ nguyên.
 
-## fosta
-
-Responses API. Không MCP, không tool, không shell. Cần key.
-
 ## anthropic-claude-code
 
 `policy_blocked`. Chỉ discovery trên PATH. Không start.
@@ -23,5 +19,7 @@ Responses API. Không MCP, không tool, không shell. Cần key.
 ## mock-acp
 
 Chỉ khi consumer truyền `mockAgentPath`.
+
+Không có provider gọi trực tiếp LLM API: tích hợp đó thuộc hạ tầng provider của ứng dụng host. Xem [MIGRATION_RESPONSES_PROVIDER.md](MIGRATION_RESPONSES_PROVIDER.md).
 
 Model list không hard-code. Lấy từ provider `configOptions` khi session được tạo.

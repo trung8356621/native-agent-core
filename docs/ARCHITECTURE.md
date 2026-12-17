@@ -3,9 +3,8 @@
 Native Agent Core là một package CommonJS.
 
 - `src/core/agent.js`: public runtime `createAgent`
-- `src/providers`: registry, status, model config, quota
+- `src/providers`: registry, status, model config, quota, OpenCode no-tools isolation check
 - `src/acp`: ACP client, proxy process, embedded inputs
-- `src/api`: Responses API adapter
 - `src/mcp`: MCP registration
 - `src/permission`: generic default-deny policy
 - `src/storage`: in-memory stores
