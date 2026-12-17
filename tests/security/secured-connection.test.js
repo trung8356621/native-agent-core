@@ -189,18 +189,18 @@ test('secured connection: the skill-porting profile is refused', () => {
 });
 
 test('secured connection: MCP tools of a session server follow application rules', async () => {
-  const ctx = setup({ rules: [{ effect: 'allow', operations: ['mcp'], resources: ['seo-ops/seo_data_read'] }] });
+  const ctx = setup({ rules: [{ effect: 'allow', operations: ['mcp'], resources: ['notes/read_item'] }] });
   const shown = autoAnswer(ctx, { decision: 'deny', scope: 'once' });
   try {
     await ctx.conn.start();
-    const created = await ctx.conn.newSession({ cwd: ctx.ws, mcpServers: [{ type: 'http', name: 'seo-ops', url: 'http://127.0.0.1:9/mcp', headers: [] }] });
+    const created = await ctx.conn.newSession({ cwd: ctx.ws, mcpServers: [{ type: 'http', name: 'notes', url: 'http://127.0.0.1:9/mcp', headers: [] }] });
     const sid = typeof created === 'string' ? created : created.sessionId;
-    assert.equal(await ctx.conn.prompt(sid, 'CANARY_MCP tool=seo-ops_seo_data_read'), 'end_turn');
+    assert.equal(await ctx.conn.prompt(sid, 'CANARY_MCP tool=notes_read_item'), 'end_turn');
     assert.equal(shown.length, 0, 'allowed read tool did not ask');
-    assert.equal(await ctx.conn.prompt(sid, 'CANARY_MCP tool=seo-ops_seo_site_delete'), 'cancelled');
+    assert.equal(await ctx.conn.prompt(sid, 'CANARY_MCP tool=notes_delete_item'), 'cancelled');
     assert.equal(shown.length, 1);
     assert.equal(shown[0].permission.operation, 'mcp');
-    assert.deepEqual(shown[0].permission.resources, [{ type: 'mcp', value: 'seo-ops/seo_site_delete' }]);
+    assert.deepEqual(shown[0].permission.resources, [{ type: 'mcp', value: 'notes/delete_item' }]);
   } finally {
     ctx.conn.stop();
     await new Promise((r) => setTimeout(r, 500));

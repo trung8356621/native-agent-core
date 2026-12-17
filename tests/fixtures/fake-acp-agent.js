@@ -190,7 +190,7 @@ async function securityCanary(sessionId, session, prompt) {
     return { stopReason: answer === 'once' ? 'end_turn' : 'cancelled' };
   }
   if (prompt.includes('CANARY_MCP')) {
-    const name = arg('tool') || 'seo-ops_seo_data_read';
+    const name = arg('tool') || 'notes_read_item';
     const id = toolCall(sessionId, name, 'other', { site: 'demo' }, []);
     const answer = await askFor(sessionId, id, name, 'other', { site: 'demo' }, []);
     update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: answer === 'once' ? 'completed' : 'failed' });

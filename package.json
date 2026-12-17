@@ -34,7 +34,8 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "AGENTS.md",
-    "docs"
+    "docs",
+    "!**/.workspace/**"
   ],
   "engines": {
     "node": ">=20"
