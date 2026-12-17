@@ -121,4 +121,21 @@ function view(type, c, confirmed) {
   return { type, confirmed, toolCallId: c.id, name: c.name, title: c.title, kind: c.kind, statuses: [...c.statuses], permission: c.permission };
 }
 
-module.exports = { ToolMonitor, VIOLATION_TYPES };
+/**
+ * Tools the provider itself recorded as executed (e.g. agy PostToolUse hook) must match a call the
+ * host allowed. Anything else ran without an approval, whatever the ACP stream said.
+ * @param {Array<{id: string|null, name: string|null}>|undefined} executed
+ * @param {Array<{id: string, kind: string|null, statuses: string[], permission: string}>} calls
+ */
+function executedWithoutApproval(executed, calls) {
+  if (!Array.isArray(executed)) return [];
+  const out = [];
+  for (const e of executed) {
+    const call = calls.find((c) => c.id === e.id);
+    if (call && call.permission === 'allowed') continue;
+    out.push({ type: VIOLATION_TYPES.UNAUTHORIZED, confirmed: true, source: 'provider-record', toolCallId: e.id || null, name: e.name || null, title: null, kind: call ? call.kind : null, statuses: call ? [...call.statuses] : [], permission: call ? call.permission : 'none' });
+  }
+  return out;
+}
+
+module.exports = { ToolMonitor, VIOLATION_TYPES, executedWithoutApproval };

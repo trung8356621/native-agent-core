@@ -129,7 +129,7 @@ function normalizeRequest(params, ctx = {}) {
     request.resources.push({ type: 'capability', value: String(appCap) });
     return request;
   }
-  const mcp = matchMcp(name, ctx.mcpServers || []);
+  const mcp = mapped.mcp && (!(ctx.mcpServers || []).length || ctx.mcpServers.includes(mapped.mcp.server)) ? mapped.mcp : matchMcp(name, ctx.mcpServers || []);
   if (mcp) {
     request.operation = OPERATIONS.MCP;
     request.resources.push({ type: 'mcp', value: `${mcp.server}/${mcp.tool}` });
@@ -166,8 +166,9 @@ function normalizeRequest(params, ctx = {}) {
   }
 
   if (PATH_OPERATIONS.includes(request.operation)) {
-    const fromInput = inputPaths(raw);
-    const fromLocations = locationPaths(toolCall);
+    // A provider mapper that knows the tool's argument names supplies the paths itself.
+    const fromInput = mapped.paths ? mapped.paths : inputPaths(raw);
+    const fromLocations = mapped.paths ? [] : locationPaths(toolCall);
     const candidates = fromInput.length ? fromInput : fromLocations;
     if (!candidates.length && mapped.cwdDefault && ctx.cwd) candidates.push(ctx.cwd);
     if (!candidates.length) request.problems.push('the provider did not name the file or directory');
@@ -197,7 +198,10 @@ function normalizeRequest(params, ctx = {}) {
 function safeMap(mapper, toolCall, ctx) {
   try {
     const out = mapper.map(toolCall, ctx) || {};
-    return { operation: ALL_OPERATIONS.includes(out.operation) ? out.operation : OPERATIONS.UNKNOWN, toolName: out.toolName || null, cwdDefault: out.cwdDefault === true };
+    const mapped = { operation: ALL_OPERATIONS.includes(out.operation) ? out.operation : OPERATIONS.UNKNOWN, toolName: out.toolName || null, cwdDefault: out.cwdDefault === true };
+    if (Array.isArray(out.paths)) mapped.paths = out.paths.filter((p) => typeof p === 'string' && p);
+    if (out.mcp && typeof out.mcp.server === 'string' && out.mcp.server && typeof out.mcp.tool === 'string' && out.mcp.tool) mapped.mcp = { server: out.mcp.server, tool: out.mcp.tool };
+    return mapped;
   } catch {
     return { operation: OPERATIONS.UNKNOWN, toolName: null };
   }

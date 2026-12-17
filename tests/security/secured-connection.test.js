@@ -223,3 +223,18 @@ test('secured connection: session directories must stay inside the verified work
     await new Promise((r) => setTimeout(r, 500));
   }
 });
+
+test('secured connection: provider refusal is trusted; a provider-recorded execution without approval is reported', async () => {
+  const ctx = setup();
+  autoAnswer(ctx, 'deny');
+  await withSession(ctx, async (sid) => {
+    const turns = [];
+    ctx.conn.on('session-event', (s, e) => { if (e.type === 'security.turn') turns.push(e.security); });
+    await ctx.conn.prompt(sid, 'CANARY_PROVIDER_DENY');
+    assert.equal(turns[0].trusted, true);
+    await ctx.conn.prompt(sid, 'CANARY_HIDDEN_EXEC');
+    assert.equal(turns[1].trusted, false);
+    assert.equal(turns[1].violations[0].type, 'tool.unauthorized_execution');
+    assert.ok(ctx.events.some((e) => e.type === 'security' && e.security.type === 'tool.unauthorized_execution'));
+  });
+});

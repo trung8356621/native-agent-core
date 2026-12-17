@@ -117,12 +117,12 @@ test('unverifiable providers, MCP servers and allowed tools are refused before a
   }
 });
 
-test('built-in providers: only OpenCode and the mock declare secured profiles', async () => {
+test('built-in providers: only Antigravity, OpenCode and the mock declare secured profiles', async () => {
   const agent = createAgent({ appId: 'iso-test', workspace: tmp('nac-iso-'), mockAgentPath: FAKE_ACP });
   try {
     const capable = (await agent.listProviders()).map((p) => p.id).filter((id) => agent.providers.get(id).security);
-    assert.deepEqual(capable.sort(), ['mock-acp', 'opencode']);
-    for (const id of ['openai-codex', 'google-antigravity', 'anthropic-claude-code']) {
+    assert.deepEqual(capable.sort(), ['google-antigravity', 'mock-acp', 'opencode']);
+    for (const id of ['openai-codex', 'anthropic-claude-code']) {
       assert.equal((await agent.verifyIsolation({ providerId: id })).verified, false);
     }
   } finally { await agent.shutdown(); }

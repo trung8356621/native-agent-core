@@ -38,7 +38,9 @@ function createMockJob({ profile, workspace = null, baseDir = null, appId = 'app
     async inspectState() {
       const marker = path.join(root, 'state-changed');
       if (fs.existsSync(marker)) return { verified: false, status: 'changed', counts: { automation: 1 }, problems: ['provider database has 1 automation row(s)'] };
-      return { verified: true, status: 'clean', counts: {}, problems: [] };
+      let executed;
+      try { executed = fs.readFileSync(path.join(root, 'executed.log'), 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)); } catch { executed = undefined; }
+      return { verified: true, status: 'clean', counts: {}, problems: [], executed };
     },
     async cleanup() {
       if (cleaned) return { removed: true, root };

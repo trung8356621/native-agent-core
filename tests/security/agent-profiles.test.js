@@ -171,7 +171,12 @@ test('providers without a verified profile are unavailable for secured profiles;
   const d = dirs();
   const agent = agentFor(d);
   try {
-    for (const id of ['openai-codex', 'google-antigravity', 'anthropic-claude-code']) {
+    // Antigravity declares secured profiles (verified per job against agy 1.5.32; see antigravity-security tests).
+    const agyDesc = agent.describeSecurity({ providerId: 'google-antigravity', profile: 'skill-porting' });
+    assert.equal(agyDesc.enforcement, 'cooperative-provider-permission');
+    assert.equal(agyDesc.osIsolation, false);
+    assert.notEqual(agyDesc.verification, 'verified', 'describing does not verify');
+    for (const id of ['openai-codex', 'anthropic-claude-code']) {
       const desc = agent.describeSecurity({ providerId: id, profile: 'skill-porting' });
       assert.equal(desc.verification, 'unsupported', id);
       await assert.rejects(agent.createSession({ providerId: id, profile: 'skill-porting' }), (err) => ['security_blocked', 'policy_blocked', 'not_installed'].includes(err.kind), id);
@@ -212,4 +217,49 @@ test('tool monitor: out-of-order events and duplicate decisions', () => {
   stuck.onToolEvent({ toolCallId: 'd', status: 'in_progress' });
   stuck.onPermission({ toolCallId: 'd', decision: 'reject' });
   assert.equal(stuck.evaluate().violations[0].type, 'tool.ambiguous_state', 'rejected but never terminal');
+});
+
+test('provider-side refusal (no permission request, provider deny message) is a rejection, not an ambiguous state', async () => {
+  const d = dirs();
+  const agent = agentFor(d);
+  const events = securityEvents(agent);
+  try {
+    const s = await agent.createSession({ profile: 'skill-porting' });
+    const r = await s.run({ prompt: 'CANARY_PROVIDER_DENY' });
+    assert.equal(r.security.trusted, true);
+    assert.equal(r.security.calls[0].permission, 'rejected');
+    assert.ok(events.some((e) => e.type === 'permission.decided' && e.layer === 'provider'));
+    await s.close();
+    // Any other failure without a permission request stays ambiguous and the output is discarded.
+    const s2 = await agent.createSession({ profile: 'skill-porting' });
+    await assert.rejects(s2.run({ prompt: 'CANARY_FAILED_OTHER' }), (err) => err.kind === 'security_violation' && err.security.violations[0].type === 'tool.ambiguous_state');
+    await s2.close();
+  } finally { await agent.shutdown(); }
+});
+
+test('a tool the provider recorded as executed without a host approval discards the turn', async () => {
+  const d = dirs();
+  const agent = agentFor(d);
+  try {
+    const s = await agent.createSession({ profile: 'skill-porting' });
+    await assert.rejects(s.run({ prompt: 'CANARY_HIDDEN_EXEC' }), (err) => {
+      const v = err.security.violations.find((x) => x.source === 'provider-record');
+      return err.kind === 'security_violation' && v && v.type === 'tool.unauthorized_execution' && v.name === 'run_command';
+    });
+    await s.close();
+  } finally { await agent.shutdown(); }
+});
+
+test('restricted: an approved call recorded as executed by the provider stays trusted', async () => {
+  const d = dirs();
+  const engine = createPermissionEngine({ appId: 'prof-test', profile: 'restricted', rules: [{ effect: 'allow', operations: ['file.read'], resources: [`${d.ws}/**`] }] });
+  const agent = agentFor(d, { profile: 'restricted', permissions: engine });
+  try {
+    const s = await agent.createSession({});
+    const r = await s.run({ prompt: 'CANARY_READ RECORD path=notes.md' });
+    assert.equal(r.status, 'completed');
+    assert.equal(r.security.trusted, true);
+    assert.equal(r.security.calls[0].permission, 'allowed');
+    await s.close();
+  } finally { await agent.shutdown(); }
 });

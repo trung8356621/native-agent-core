@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { normalizeRequest, OPERATIONS } = require('../security/operations');
-const { ToolMonitor } = require('../security/tool-monitor');
+const { ToolMonitor, executedWithoutApproval } = require('../security/tool-monitor');
 const { describeSecurityProfile } = require('../security/profiles');
 const { securityEvent } = require('../security/events');
 
@@ -77,6 +77,8 @@ class SecuredConnection extends EventEmitter {
     this.hostTimeoutMs = Number(hostTimeoutMs) > 0 ? Number(hostTimeoutMs) : engine.timeoutMs;
     this.inner = null;
     this.job = null;
+    this.allowedCalls = new Set();
+    this.executedSeen = 0;
     this.verification = null;
     this.info = null;
     this.sessions = new Map(); // providerSessionId → { cwd, monitor }
@@ -233,17 +235,46 @@ class SecuredConnection extends EventEmitter {
     } finally {
       const evaluation = state.monitor.evaluate();
       for (const v of evaluation.violations.filter((x) => !x.confirmed)) this.publish(sessionId, v.type, { sessionId, ...v });
+      const extra = await this.checkProviderState(sessionId);
+      const violations = [...evaluation.violations, ...extra];
       this.emit('session-event', sessionId, {
         type: 'security.turn',
-        security: { profile: this.profile, trusted: evaluation.trusted, attempts: evaluation.attempts, violations: evaluation.violations },
+        security: { profile: this.profile, trusted: violations.length === 0, attempts: evaluation.attempts, violations },
       });
     }
+  }
+
+  /**
+   * After a turn: the job's own state check, and tools the provider recorded as executed that no
+   * host decision allowed (new records only; the record is shared by the connection's sessions).
+   */
+  async checkProviderState(sessionId) {
+    const job = this.job;
+    if (!job || typeof job.inspectState !== 'function') return [];
+    let state;
+    try { state = await job.inspectState({ phase: 'after' }); } catch (err) { state = { verified: null, problems: [String(err && err.message)] }; }
+    const out = [];
+    if (state.verified === false) this.publish(sessionId, 'state.unexpected_change', { sessionId, problems: state.problems || [] });
+    if (state.verified === null) this.publish(sessionId, 'state.not_verified', { sessionId, problems: state.problems || [] });
+    if (Array.isArray(state.executed)) {
+      const fresh = state.executed.slice(this.executedSeen || 0);
+      this.executedSeen = state.executed.length;
+      const calls = fresh.map((e) => ({ id: e.id, kind: null, statuses: ['completed'], permission: this.allowedCalls.has(e.id) ? 'allowed' : 'none' }));
+      for (const v of executedWithoutApproval(fresh, calls)) {
+        out.push(v);
+        this.publish(sessionId, v.type, { sessionId, ...v });
+      }
+    }
+    return out;
   }
 
   onEvent(sessionId, event) {
     const state = this.sessions.get(sessionId);
     if (!event || typeof event !== 'object') return;
     if (TOOL_EVENTS.has(event.type)) {
+      if (state && event.type === 'tool.completed' && typeof this.security.providerRejected === 'function' && this.security.providerRejected(event)) {
+        state.monitor.onPermission({ toolCallId: event.toolCallId, decision: 'reject', name: event.name || null });
+      }
       if (state) state.monitor.onToolEvent(event);
     } else if (event.type === 'tool.blocked' && event.toolCallId) {
       if (state) state.monitor.onPermission({ toolCallId: event.toolCallId, decision: 'reject', name: event.name || null });
@@ -276,6 +307,7 @@ class SecuredConnection extends EventEmitter {
       allow = false;
     }
     if (state && event.toolCallId) state.monitor.onPermission({ toolCallId: event.toolCallId, decision: allow ? 'allow' : 'reject' });
+    if (allow && event.toolCallId) this.allowedCalls.add(event.toolCallId);
     try { this.inner && this.inner.resolvePermission(event.requestKey, allow); } catch { /* provider gone */ }
   }
 

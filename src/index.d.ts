@@ -173,7 +173,8 @@ export interface SensitiveExtras {
 
 export interface PermissionEngineOptions {
   appId: string;
-  userId?: string;
+  /** A function is called on every decision (the signed-in user can change); null means nobody is signed in. */
+  userId?: string | (() => string | null);
   profile?: ProfileId;
   rules?: PermissionRule[];
   exclusions?: SensitiveExtras;
@@ -211,7 +212,8 @@ export interface PermissionRuleStore {
 
 export declare class PermissionEngine {
   readonly appId: string;
-  readonly userId: string;
+  /** Current user, or null when a userId function returns nothing. */
+  readonly userId: string | null;
   readonly profile: { id: ProfileId };
   readonly timeoutMs: number;
   evaluate(request: PermissionRequest, ctx?: { sessionId?: string; background?: boolean; signal?: AbortSignal; providerRestriction?: (request: PermissionRequest) => string | null; onRequest?: PermissionEngineOptions['onRequest']; timeoutMs?: number }): Promise<PermissionDecision>;
@@ -250,9 +252,12 @@ export interface ProviderSecurity {
   profiles: ProfileId[];
   testedVersions: string[];
   limitations: string[];
-  mapper(toolCall: unknown, ctx: unknown): { operation: Operation; toolName: string | null; cwdDefault?: boolean };
+  /** Provider tool → operation. `paths` and `mcp` let a mapper name targets from provider-specific arguments. */
+  mapper: { id?: string; map(toolCall: unknown, ctx?: unknown): { operation: Operation; toolName: string | null; cwdDefault?: boolean; paths?: string[]; mcp?: { server: string; tool: string } } };
   isKnownTool(name: string | null): boolean;
   restriction(request: PermissionRequest): string | null;
+  /** Recognizes a tool the provider refused by its own rules without a permission request. */
+  providerRejected?(event: { status: string; failure?: string | null; name?: string | null }): boolean;
   prepareJob(input: { profile: ProfileId; workspace?: string | null; baseDir?: string | null; appId?: string }): Promise<unknown>;
   sweep?(input: { baseDir?: string | null; appId?: string }): unknown;
   projectConfigIn?(dir: string): string[];
@@ -305,6 +310,8 @@ export function createJsonFileRuleStore(file: string): PermissionRuleStore;
 export function describeSecurityProfile(input: { provider: string | null; providerVersion?: string | null; profile?: ProfileId; enforcement?: string | null; verification?: SecurityProfileInfo['verification']; problems?: string[]; limitations?: string[]; checkedAt?: string | null }): SecurityProfileInfo;
 export function createSecuredConnection(options: SecuredConnectionOptions): SecuredConnection;
 export function opencodeProviderSecurity(options: { resolveBinary: () => string | null; sourceEnv?: Record<string, string | undefined> }): ProviderSecurity;
+/** Antigravity CLI (agy) provider security; `nodePath` runs the tool hook (default: this process). */
+export function antigravityProviderSecurity(options: { resolveBinary: () => string | null; sourceEnv?: Record<string, string | undefined>; nodePath?: string }): ProviderSecurity;
 export const PROFILES: Readonly<Record<ProfileId, Readonly<Record<string, unknown>>>>;
 export const OPERATIONS: Readonly<Record<string, Operation>>;
 export const security: {

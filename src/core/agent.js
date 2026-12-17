@@ -14,7 +14,7 @@ const { serializePolicy } = require('../permission/policy');
 const { createPermissionEngine, PermissionEngine } = require('../security/engine');
 const { getProfile, describeSecurityProfile } = require('../security/profiles');
 const { normalizeRequest, OPERATIONS } = require('../security/operations');
-const { ToolMonitor } = require('../security/tool-monitor');
+const { ToolMonitor, executedWithoutApproval } = require('../security/tool-monitor');
 const { snapshotTree, diffSnapshots } = require('../security/snapshot');
 const { securityEvent } = require('../security/events');
 
@@ -433,6 +433,12 @@ class AgentSession extends EventEmitter {
   onSecuredEvent(event) {
     const guard = this.turnGuard;
     if (event.type === 'tool.started' || event.type === 'tool.updated' || event.type === 'tool.completed') {
+      const sec = this.provider.security;
+      // Some providers refuse a tool by their own rules without asking (agy deny rules and hooks).
+      if (event.type === 'tool.completed' && sec && typeof sec.providerRejected === 'function' && sec.providerRejected(event)) {
+        if (guard) guard.monitor.onPermission({ toolCallId: event.toolCallId, decision: 'reject', name: event.name || null });
+        this.securityEvent('permission.decided', { sessionId: this.id, toolCallId: event.toolCallId, toolName: event.name || null, decision: 'reject', layer: 'provider', reason: 'refused by the provider\'s own permission rules' });
+      }
       if (guard) guard.monitor.onToolEvent(event);
       return true;
     }
@@ -522,6 +528,7 @@ class AgentSession extends EventEmitter {
     });
     let state = { verified: true, problems: [] };
     try { state = this.job ? await this.job.inspectState({ phase: 'after' }) : state; } catch (err) { state = { verified: null, problems: [String(err && err.message)] }; }
+    critical.push(...executedWithoutApproval(state.executed, evaluation.calls));
     const events = [];
     for (const v of critical) events.push(this.securityEvent(v.type, { sessionId: this.id, turnId: this.turnId, ...v }));
     for (const v of evaluation.violations.filter((x) => !critical.includes(x))) events.push(this.securityEvent(v.type, { sessionId: this.id, turnId: this.turnId, severity: 'warning', ...v }));

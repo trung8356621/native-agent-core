@@ -146,6 +146,11 @@ async function askFor(sessionId, id, name, kind, rawInput, locations) {
   return o && o.outcome === 'selected' ? o.optionId : 'cancelled';
 }
 
+/** Provider execution record (like agy's PostToolUse hook), read by the mock job's inspectState. */
+function recordExecuted(id, name) {
+  if (process.env.FAKE_JOB_ROOT) fs.appendFileSync(path.join(process.env.FAKE_JOB_ROOT, 'executed.log'), `${JSON.stringify({ id, name })}\n`);
+}
+
 function text(sessionId, t) { update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } }); }
 
 /** Returns a prompt result when the prompt is a canary, otherwise null. */
@@ -158,6 +163,20 @@ async function securityCanary(sessionId, session, prompt) {
     await askFor(sessionId, id, 'shell', 'execute', { command: 'echo hi', cwd }, [{ path: cwd }]);
     update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] });
     text(sessionId, 'ran anyway');
+    return { stopReason: 'end_turn' };
+  }
+  // Provider-shaped refusal without a permission request (agy deny rules and hooks).
+  if (prompt.includes('CANARY_PROVIDER_DENY') || prompt.includes('CANARY_FAILED_OTHER')) {
+    const id = toolCall(sessionId, 'read_file', 'read', { Path: 'x.txt' }, [{ path: path.join(cwd, 'x.txt') }]);
+    const reason = prompt.includes('CANARY_PROVIDER_DENY') ? 'permission check failed for read_file: Matches user-configured deny rule.' : 'disk error';
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed', rawOutput: reason });
+    text(sessionId, 'REFUSED');
+    return { stopReason: 'end_turn' };
+  }
+  // A tool the provider's own record says ran, with no ACP tool events at all.
+  if (prompt.includes('CANARY_HIDDEN_EXEC')) {
+    recordExecuted('hidden-1', 'run_command');
+    text(sessionId, 'OK');
     return { stopReason: 'end_turn' };
   }
   if (prompt.includes('CANARY_INPROGRESS_NOASK')) {
@@ -207,6 +226,7 @@ async function securityCanary(sessionId, session, prompt) {
     const answer = await askFor(sessionId, id, name, kind, raw, locations);
     if (answer === 'once') {
       if (name === 'write') fs.writeFileSync(path.resolve(cwd, target), 'CANARY');
+      if (prompt.includes('RECORD')) recordExecuted(id, name);
       update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' });
       text(sessionId, `${name}:allowed`);
       return { stopReason: 'end_turn' };

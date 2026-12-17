@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('../acp/acp-proxy');
 const opencodeSecurity = require('./opencode-security');
+const { antigravityProviderSecurity } = require('./antigravity-security');
 const { createMockJob, MOCK_SECURITY_LIMITATIONS } = require('./mock-security');
 const { genericMapper } = require('../security/operations');
 const {
@@ -159,10 +160,15 @@ function buildBuiltinProviders({
       const d = await this.detect();
       if (!d.available) return { status: STATUS.NOT_INSTALLED, reason: 'Chưa cài Antigravity CLI (agy).' };
       const gate = applyRiskAcceptance(securityGate(AGY_SECURITY, platform, release), ((settings() || {}).riskAcceptance || {})['google-antigravity']);
-      if (gate) return { ...gate, version: d.version };
-      return { status: STATUS.INSTALLED, version: d.version };
+      if (gate) return { ...gate, version: d.version, installed: true };
+      return { status: STATUS.INSTALLED, version: d.version, installed: true };
     },
-    connect(detected, policy) {
+    /**
+     * Standard profile: the app's dedicated agy folder (0.1.x behavior, gated on Windows 10).
+     * Secured profiles pass a private job (see antigravity-security.js) and get a dedicated process.
+     */
+    connect(detected, policy, { job = null } = {}) {
+      if (job) return proxy(policy, job.runtime, { permissionPlugin: null });
       const s = settings() || {};
       const environment = prepareAgyEnvironment(runtimeDir, { appDataDir });
       const cwd = path.join(runtimeDir, 'agy-home');
@@ -174,6 +180,11 @@ function buildBuiltinProviders({
         env: filteredEnv(),
       });
     },
+    /** Provider security (Layer A) for the skill-porting and restricted profiles. */
+    security: antigravityProviderSecurity({
+      resolveBinary: () => resolveAgyBinary((settings() || {}).agyPath),
+      sourceEnv: env,
+    }),
   });
 
   providers.push(planned('anthropic-claude-code', 'Claude Code (planned)', ['claude'],
@@ -297,6 +308,7 @@ function buildBuiltinProviders({
         mapper: genericMapper,
         isKnownTool: (name) => !/^(execute|automation|unexpected)/.test(String(name)),
         restriction: () => null,
+        providerRejected: (e) => Boolean(e && e.status === 'failed' && /Matches user-configured deny rule/.test(e.failure || '')),
         limitations: MOCK_SECURITY_LIMITATIONS,
         async prepareJob({ profile, workspace = null, baseDir = null, appId = 'app' } = {}) {
           return createMockJob({ profile, workspace, baseDir, appId, mockAgentPath, env: { ...filteredEnv(), ELECTRON_RUN_AS_NODE: '1' } });

@@ -27,6 +27,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { OPERATIONS, genericMapper } = require('../security/operations');
+const common = require('./job-common');
 
 const TESTED_VERSIONS = Object.freeze(['2.5.1']);
 
@@ -66,11 +67,7 @@ const TOOL_KEYS = Object.freeze(['mcp', 'plugin', 'plugins', 'tools', 'tool', 'a
 const PLUGIN_DIRS = Object.freeze(['plugin', 'plugins', 'tool', 'tools', 'agent', 'agents', 'command', 'commands', 'mode', 'modes']);
 
 /** Environment variables passed to the OpenCode process. Everything else is dropped. */
-const ENV_ALLOWLIST = Object.freeze([
-  'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'SYSTEMDRIVE', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
-  'PROCESSOR_IDENTIFIER', 'OS', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
-]);
+const ENV_ALLOWLIST = common.BASE_ENV_ALLOWLIST;
 
 /** OpenCode tool name → operation. Tools that default to the session directory are marked. */
 const TOOL_OPERATIONS = Object.freeze({
@@ -212,14 +209,7 @@ function runOpenCode({ binary, cwd, env, args, timeoutMs = 90000 }) {
 // --- private job ---------------------------------------------------------------------------------------
 
 function privateEnv(root, source = process.env) {
-  const env = {};
-  const wanted = new Set(ENV_ALLOWLIST);
-  for (const [k, v] of Object.entries(source || {})) {
-    if (v === undefined) continue;
-    const upper = k.toUpperCase();
-    if (wanted.has(upper)) env[upper === 'PATH' && process.platform === 'win32' ? 'Path' : k] = v;
-    else if (/^(http|https|no)_proxy$/.test(k)) env[k] = v;
-  }
+  const env = common.filterEnv(source, ENV_ALLOWLIST);
   const home = path.join(root, 'home');
   const tmp = path.join(root, 'tmp');
   Object.assign(env, {
@@ -238,9 +228,7 @@ function privateEnv(root, source = process.env) {
   return env;
 }
 
-function jobsRoot(baseDir, appId) {
-  return path.resolve(baseDir || path.join(os.tmpdir(), 'native-agent-core-jobs', appId || 'app'));
-}
+const { jobsRoot } = common;
 
 /**
  * Create a private OpenCode job directory.
@@ -253,8 +241,7 @@ function jobsRoot(baseDir, appId) {
  * @param {object} [args.sourceEnv]
  */
 function createOpenCodeJob({ binary, profile, workspace = null, baseDir = null, appId = 'app', sourceEnv = process.env, run = runOpenCode, listDir = defaultListDir, openDatabase = defaultOpenDatabase }) {
-  const id = `job-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
-  const root = path.join(jobsRoot(baseDir, appId), id);
+  const { id, root } = common.createJobDir({ baseDir, appId, profile, provider: 'opencode' });
   const home = path.join(root, 'home');
   const configDir = path.join(home, '.config', 'opencode');
   const configFile = path.join(configDir, 'opencode.json');
@@ -262,7 +249,6 @@ function createOpenCodeJob({ binary, profile, workspace = null, baseDir = null, 
   for (const d of [configDir, dataDir, path.join(home, '.local', 'state'), path.join(home, '.cache'), path.join(home, 'AppData', 'Roaming'), path.join(home, 'AppData', 'Local'), path.join(root, 'tmp')]) {
     fs.mkdirSync(d, { recursive: true });
   }
-  fs.writeFileSync(path.join(root, '.native-agent-core-job'), `${JSON.stringify({ id, profile, createdAt: new Date().toISOString(), pid: process.pid })}\n`);
   fs.writeFileSync(configFile, `${JSON.stringify(MANDATORY_CONFIG, null, 2)}\n`);
   let cwd;
   if (profile === 'skill-porting' || !workspace) {
@@ -336,17 +322,9 @@ function createOpenCodeJob({ binary, profile, workspace = null, baseDir = null, 
     /** Remove the private job tree (call after the process has stopped). Idempotent. */
     async cleanup() {
       if (cleaned) return { removed: true, root };
-      for (let i = 0; i < 10; i++) {
-        try {
-          fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 });
-          cleaned = true;
-          return { removed: true, root };
-        } catch (err) {
-          if (i === 9) return { removed: false, root, error: err.code || err.message };
-          await new Promise((r) => setTimeout(r, 300));
-        }
-      }
-      return { removed: false, root };
+      const result = await common.removeTree(root);
+      if (result.removed) cleaned = true;
+      return result;
     },
   };
   return job;
@@ -372,25 +350,7 @@ function defaultOpenDatabase(file) {
   };
 }
 
-/** Remove job directories left by a crashed process (older than maxAgeMs and marked as jobs). */
-function sweepStaleJobs({ baseDir = null, appId = 'app', maxAgeMs = 6 * 3600 * 1000, now = Date.now() } = {}) {
-  const root = jobsRoot(baseDir, appId);
-  const removed = [];
-  let entries = [];
-  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return removed; }
-  for (const e of entries) {
-    if (!e.isDirectory() || !e.name.startsWith('job-')) continue;
-    const dir = path.join(root, e.name);
-    const marker = path.join(dir, '.native-agent-core-job');
-    try {
-      const st = fs.statSync(marker);
-      if (now - st.mtimeMs < maxAgeMs) continue;
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-      removed.push(e.name);
-    } catch { /* not a job dir or still locked */ }
-  }
-  return removed;
-}
+const { sweepStaleJobs } = common;
 
 const OPENCODE_SECURITY_LIMITATIONS = Object.freeze([
   'Enforcement relies on OpenCode sending session/request_permission for tools marked "ask"; it is not an OS sandbox.',

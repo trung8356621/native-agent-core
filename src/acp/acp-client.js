@@ -347,7 +347,9 @@ class AcpConnection extends EventEmitter {
       case 'tool_call_update':
         if (u.status) this.trace({ event: 'tool_call_update', toolCallId: u.toolCallId || null, status: u.status });
         if (u.status === 'completed' || u.status === 'failed') {
-          this.emitSession(sessionId, { type: 'tool.completed', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, status: u.status, title: u.title || null });
+          const done = { type: 'tool.completed', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, status: u.status, title: u.title || null };
+          if (u.status === 'failed') done.failure = failureText(u);
+          this.emitSession(sessionId, done);
         } else if (u.status) {
           this.emitSession(sessionId, { type: 'tool.updated', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, status: u.status, title: u.title || null });
         }
@@ -485,6 +487,19 @@ const BLOCK_REASONS = {
 };
 
 /** Short, display-safe summary of a tool request (arguments only; never headers or credentials). */
+/** Short text of a failed tool update (the provider's own error message), for provider-specific security checks. */
+function failureText(u) {
+  const parts = [];
+  const raw = u.rawOutput;
+  if (typeof raw === 'string') parts.push(raw);
+  else if (raw && typeof raw === 'object') parts.push(JSON.stringify(raw));
+  for (const c of Array.isArray(u.content) ? u.content : []) {
+    const t = c && c.content && c.content.text;
+    if (typeof t === 'string') parts.push(t);
+  }
+  return parts.join(' ').slice(0, 500) || null;
+}
+
 function requestSummary(toolCall) {
   const args = toolArgs(toolCall);
   const keys = Object.keys(args);

@@ -21,6 +21,7 @@ const skills = require('./skills');
 const security = require('./security');
 const { SecuredConnection, createSecuredConnection } = require('./providers/secured-connection');
 const { opencodeProviderSecurity } = require('./providers/opencode-security');
+const { antigravityProviderSecurity } = require('./providers/antigravity-security');
 
 module.exports = {
   createAgent,
@@ -61,6 +62,7 @@ module.exports = {
   SecuredConnection,
   createSecuredConnection,
   opencodeProviderSecurity,
+  antigravityProviderSecurity,
   // Skill Engine (0.2.0, optional)
   skills,
   createSkillManager: skills.createSkillManager,
