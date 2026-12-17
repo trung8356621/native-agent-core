@@ -207,6 +207,7 @@ function discover(snapshot, options = {}) {
 
   // 5. Relationships: sub-skills, related skills, agents, shared references.
   const ids = skills.map((s) => s.id);
+  const skillNames = new Set(skills.map((s) => s.name).filter(Boolean));
   for (const s of skills) {
     const text = s.textForRelations;
     for (const other of skills) {
@@ -226,8 +227,7 @@ function discover(snapshot, options = {}) {
       if (s.references.some((r) => r.resolved === other.entry) && !s.relatedSkills.includes(other.id)) s.relatedSkills.push(other.id);
     }
     for (const a of agents) {
-      const escaped = a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (a.id === s.id || s.references.some((r) => r.resolved === a.path) || (a.name.length >= 4 && /[-_]/.test(a.name) && new RegExp(`(^|[^A-Za-z0-9_-])${escaped}($|[^A-Za-z0-9_-])`).test(text))) {
+      if (a.id === s.id || s.references.some((r) => r.resolved === a.path) || mentionsAgent(text, a, skillNames)) {
         s.agents.push(a.path);
         if (!a.relatedSkills.includes(s.id)) a.relatedSkills.push(s.id);
       }
@@ -618,6 +618,23 @@ const RUNTIME_KINDS = new Set(['script', 'runtime', 'browser', 'shell', 'credent
 const DATA_KINDS = new Set(['network', 'filesystem', 'agent', 'tool']);
 
 /** knowledge: no required external needs; host_data: needs data/tools a host can supply; external_runtime: needs code, browsers or credentials. */
+const DELEGATION = /\b(sub-?agents?|agents?|delegat\w*|spawn\w*|dispatch\w*|Task tool)\b/i;
+
+/**
+ * Does a skill's text delegate to this agent definition? A bare name mention is enough only when no
+ * skill shares the agent's name; otherwise the line must read as delegation ("spawn the x agent"),
+ * so a pointer to the skill of the same name does not pull in the agent's tools and source.
+ */
+function mentionsAgent(text, agent, skillNames) {
+  const name = agent.name || '';
+  if (name.length < 4 || !/[-_]/.test(name)) return false;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(^|[^A-Za-z0-9_-])${escaped}($|[^A-Za-z0-9_-])`);
+  if (!re.test(text)) return false;
+  if (!skillNames.has(name)) return true;
+  return String(text).split('\n').some((line) => re.test(line) && DELEGATION.test(line));
+}
+
 function profileOf(skill) {
   const required = skill.requirements.filter((r) => r.required);
   if (required.some((r) => RUNTIME_KINDS.has(r.kind))) return 'external_runtime';

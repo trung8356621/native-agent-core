@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { skillError, isSkillError } = require('./errors');
 const { NATIVE_SKILL_SCHEMA_VERSION, PORTING_TEMPLATE_VERSION, ENGINE_VERSION, PORT_OUTPUT_CONTRACT } = require('./schema');
-const { resolveCapabilities } = require('./capabilities');
+const { resolveCapabilities, asRegistry } = require('./capabilities');
 const { validateNativeSkill } = require('./validator');
 const { sha256, slugify, redactSecrets, clone, nowIso, stableStringify } = require('./util');
 
@@ -248,6 +248,19 @@ function assembleNativeSkill({ output, skill, snapshot, registry, policy, versio
   const required = new Set(usable.filter((r) => r.required).map((r) => r.capability_id));
   const optional = new Set(usable.filter((r) => !r.required && !required.has(r.capability_id)).map((r) => r.capability_id));
   const used = new Set();
+  const reg = asRegistry(registry);
+  const allowedPermissions = new Set(((policy && policy.allowedPermissions) || ['read']).map((p) => String(p).toLowerCase()));
+  const stripped = [];
+  // A registered but unavailable capability cannot run, so an instruction that names it keeps its text as
+  // guidance and loses the capability link (reported in limitations). Unknown ids and available
+  // capabilities outside the policy are kept so the validator still rejects invented tools and escalation.
+  const blockedReason = (capId) => {
+    const cap = reg.get(capId);
+    if (!cap || cap.availability !== 'unavailable') return null;
+    const outside = cap.permissions.filter((p) => !allowedPermissions.has(p));
+    const writes = (cap.mutating && !(policy && policy.allowMutating === true)) || outside.length;
+    return writes ? `unavailable; also needs ${outside.join(', ') || 'mutating'} permission outside the porting policy` : 'unavailable';
+  };
   const knowledge = (Array.isArray(o.knowledge) ? o.knowledge : []).slice(0, 300).map((k, i) => ({
     id: itemId(k && k.id, 'k', i, used),
     title: str(k && k.title, 300),
@@ -256,10 +269,15 @@ function assembleNativeSkill({ output, skill, snapshot, registry, policy, versio
     mandatory: !!(k && k.mandatory === true),
   }));
   const instructions = (Array.isArray(o.instructions) ? o.instructions : []).slice(0, 300).map((k, i) => {
-    const caps = strList(k && k.capability_ids, 20, 120);
+    const id = itemId(k && k.id, 'i', i, used);
+    const caps = strList(k && k.capability_ids, 20, 120).filter((c) => {
+      const why = blockedReason(c);
+      if (why) stripped.push({ instruction: id, capability_id: c, reason: why });
+      return !why;
+    });
     for (const c of caps) if (!required.has(c) && !optional.has(c)) optional.add(c);
     return {
-      id: itemId(k && k.id, 'i', i, used),
+      id,
       order: Number.isInteger(k && k.order) ? k.order : i + 1,
       text: str(k && k.text, 8000),
       capability_ids: caps,
@@ -289,6 +307,13 @@ function assembleNativeSkill({ output, skill, snapshot, registry, policy, versio
     if (r.required && r.status === 'unsupported') {
       const line = `Requirement ${r.requirement_id} is not supported by the host: ${r.reason}`.slice(0, 2000);
       if (!limitations.includes(line)) limitations.push(line);
+    }
+  }
+  for (const s of stripped) {
+    const line = `Instruction ${s.instruction} referred to ${s.capability_id} (${s.reason}); it is kept as guidance only and the skill does not use that capability.`.slice(0, 2000);
+    if (!limitations.includes(line)) limitations.push(line);
+    if (s.reason.includes('permission') && !resolution.violations.some((v) => v.capability_id === s.capability_id)) {
+      resolution.violations.push({ code: 'permission_escalation', requirement_id: null, capability_id: s.capability_id, message: `Instruction ${s.instruction} referred to ${s.capability_id}; removed (${s.reason}).` });
     }
   }
   const coverageSummary = coverage.reduce((acc, c) => { acc[c.status] = (acc[c.status] || 0) + 1; return acc; }, { covered: 0, partial: 0, dropped: 0 });

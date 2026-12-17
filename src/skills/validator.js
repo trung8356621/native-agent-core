@@ -113,7 +113,8 @@ function validateNativeSkill(doc, options = {}) {
   });
   doc.capability_mappings.forEach((m, i) => {
     if (!isObject(m) || typeof m.requirement_id !== 'string') { err('invalid_mapping', `capability_mappings[${i}]`, 'Mapping needs requirement_id.'); return; }
-    if (m.capability_id) checkCap(m.capability_id, `capability_mappings[${i}].capability_id`);
+    // Library-verified mappings marked unsupported or requires_review are reports, not uses of the capability.
+    if (m.capability_id && !(m.status === 'unsupported' || m.status === 'requires_review')) checkCap(m.capability_id, `capability_mappings[${i}].capability_id`);
   });
   if (isObject(doc.compatibility) && doc.compatibility.fully_compatible === true && (doc.compatibility.missing_capabilities || []).length) {
     err('false_compatibility', 'compatibility', 'A skill with missing capabilities cannot be fully compatible.');

@@ -173,7 +173,11 @@ function resolveCapabilities({ requirements = [], proposals = [], registry, poli
     if (cap.availability === 'unavailable') { status = 'unsupported'; reason = `${cap.id} is registered but unavailable.`; }
     else if (cap.availability === 'degraded') { status = worse(status, 'partial'); reason += ` ${cap.id} is degraded.`; }
     const disallowed = cap.permissions.filter((p) => !allowedPermissions.has(p));
-    if ((cap.mutating && !allowMutating) || disallowed.length) {
+    if (cap.availability === 'unavailable' && ((cap.mutating && !allowMutating) || disallowed.length)) {
+      // It cannot run at all, so the honest status is unsupported; the attempted write is still recorded.
+      reason = `${cap.id} is registered but unavailable, and needs permissions outside the porting policy (${disallowed.join(', ') || 'mutating'}).`;
+      violations.push({ code: 'permission_escalation', requirement_id: req.id, capability_id: cap.id, message: reason });
+    } else if ((cap.mutating && !allowMutating) || disallowed.length) {
       status = 'requires_review';
       reason = `${cap.id} needs permissions outside the porting policy (${disallowed.join(', ') || 'mutating'}).`;
       violations.push({ code: 'permission_escalation', requirement_id: req.id, capability_id: cap.id, message: reason });
