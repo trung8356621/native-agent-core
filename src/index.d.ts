@@ -35,25 +35,56 @@ export interface CreateAgentOptions {
   providers?: unknown[];
   includeBuiltinProviders?: boolean;
   mockAgentPath?: string;
+  /** Default execution profile of sessions. Default 'standard' (0.1.x behavior). */
+  profile?: ProfileId;
+  /** Parent directory of private provider jobs (secured profiles). Default: OS temp dir. */
+  jobsDir?: string;
+  /** Permission engine (restricted profile) or its options. */
+  permissions?: PermissionEngine | Omit<PermissionEngineOptions, 'appId'>;
+  /** Application tool names → capability ids (operation `app`). */
+  appTools?: Record<string, string>;
+}
+
+export interface TurnSecurity {
+  profile: ProfileId;
+  trusted: boolean;
+  attempts: number;
+  calls: Array<{ id: string; name: string | null; kind: string | null; statuses: string[]; permission: 'none' | 'allowed' | 'rejected'; output: boolean }>;
+  violations: ToolViolation[];
+  warnings: string[];
+  filesystem: { changes: string[]; truncated: boolean };
+  state: { status: 'clean' | 'changed' | 'not-verified'; problems: string[] };
 }
 
 export interface AgentSession {
   id: string;
   state: string;
-  run(input: { prompt: string; onEvent?: (event: AgentEvent) => void; signal?: AbortSignal; model?: string; timeoutMs?: number }): Promise<{ status: string; text: string; turnId: string }>;
+  profile: ProfileId;
+  /** Machine-readable security state of this session. */
+  readonly security: SecurityProfileInfo;
+  /**
+   * Secured profiles: a turn whose security checks fail throws an error with kind 'security_violation'
+   * and `security` (TurnSecurity); its output must be discarded.
+   */
+  run(input: { prompt: string; onEvent?: (event: AgentEvent) => void; signal?: AbortSignal; model?: string; timeoutMs?: number }): Promise<{ status: string; text: string; turnId: string; security?: TurnSecurity }>;
   cancel(): boolean;
   resolvePermission(requestKey: string, allow: boolean): boolean;
   close(): Promise<void>;
 }
 
 export interface NativeAgent {
-  createSession(input?: { providerId?: string; resumeSessionId?: string | null }): Promise<AgentSession>;
+  /**
+   * Secured profiles ('skill-porting', 'restricted') run in a private, verified provider job and refuse
+   * resume. A provider without verified security for the profile fails with kind 'security_blocked'.
+   */
+  createSession(input?: { providerId?: string; resumeSessionId?: string | null; profile?: ProfileId; workspace?: string; background?: boolean }): Promise<AgentSession>;
   listProviders(): Promise<unknown[]>;
   registerProvider(provider: unknown): unknown;
-  /**
-   * Prove that sessions of a provider run without tools of their own (for skill porting). Never throws;
-   * callers must fail closed when `verified` is false.
-   */
+  /** Security description of a provider in a profile, without running verification. */
+  describeSecurity(input?: { providerId?: string; profile?: ProfileId }): SecurityProfileInfo;
+  /** Verify provider security for a profile in a throwaway private job. Never throws. */
+  verifySecurity(input?: { providerId?: string; profile?: ProfileId; workspace?: string | null }): Promise<SecurityProfileInfo & { verified: boolean }>;
+  /** Compatibility wrapper: verifySecurity() with the skill-porting profile. Never throws. */
   verifyIsolation(input?: { providerId?: string; mode?: 'no_tools' }): Promise<IsolationResult>;
   shutdown(): Promise<void>;
 }
@@ -73,6 +104,228 @@ export const SESSION_STATES: readonly string[];
 export const EVENT_TYPES: readonly string[];
 
 // ---------------------------------------------------------------------------
+// Permission engine and execution profiles (0.2.0). See docs/SECURITY_MODEL.md.
+// ---------------------------------------------------------------------------
+
+export type ProfileId = 'skill-porting' | 'restricted' | 'standard';
+
+export type Operation =
+  | 'file.read' | 'file.write' | 'file.edit' | 'file.delete' | 'directory.list' | 'search'
+  | 'shell' | 'network' | 'subagent' | 'mcp' | 'app' | 'unknown';
+
+export type PermissionScope = 'once' | 'session' | 'persistent';
+
+export interface SecurityProfileInfo {
+  provider: string | null;
+  providerVersion: string | null;
+  profile: ProfileId;
+  enforcement: string;
+  verification: 'verified' | 'failed' | 'not_verified' | 'not_applicable' | 'unsupported';
+  /** Always false: enforcement is cooperative, not an OS sandbox. */
+  osIsolation: false;
+  capabilities: Record<string, unknown>;
+  limitations: string[];
+  problems: string[];
+  checkedAt: string | null;
+}
+
+export interface PermissionResource { type: 'path' | 'url' | 'command' | 'search' | 'subagent' | 'mcp' | 'capability'; value: string }
+
+export interface PermissionRequest {
+  toolCallId: string | null;
+  toolName: string | null;
+  title?: string | null;
+  operation: Operation;
+  resources: PermissionResource[];
+  problems: string[];
+  reason?: string | null;
+}
+
+/** What the host callback sees. Mandatory rejections never reach it. */
+export interface PermissionRequestView {
+  toolCallId: string | null;
+  toolName: string | null;
+  title: string | null;
+  operation: Operation;
+  resources: PermissionResource[];
+  reason: string | null;
+  sessionId: string | null;
+  scopes: PermissionScope[];
+}
+
+export type PermissionAnswer = { decision: 'allow' | 'deny'; scope?: PermissionScope } | 'allow' | 'deny';
+
+export interface PermissionRule {
+  effect: 'allow' | 'exclude' | 'deny';
+  operations: Operation[] | '*';
+  /** Absolute path, `dir/**`, URL origin or prefix ending in `*`, MCP `server/tool`, capability id or prefix `*`. */
+  resources: string[];
+}
+
+export interface SensitiveExtras {
+  names?: string[];
+  prefixes?: string[];
+  extensions?: string[];
+  directories?: string[];
+  paths?: string[];
+  match?: (canonicalPath: string) => boolean;
+}
+
+export interface PermissionEngineOptions {
+  appId: string;
+  userId?: string;
+  profile?: ProfileId;
+  rules?: PermissionRule[];
+  exclusions?: SensitiveExtras;
+  store?: PermissionRuleStore;
+  onRequest?: (request: PermissionRequestView, ctx: { sessionId: string | null; signal: AbortSignal | null }) => PermissionAnswer | null | Promise<PermissionAnswer | null>;
+  interactive?: boolean;
+  timeoutMs?: number;
+}
+
+export interface PermissionDecision {
+  decision: 'allow' | 'reject';
+  layer: 'provider' | 'profile' | 'exclusion' | 'allow' | 'host' | 'default';
+  reason: string;
+  scope: PermissionScope | null;
+  /** True when the rejection is mandatory (never offered to the host). */
+  protected: boolean;
+}
+
+export interface StoredPermissionRule {
+  id: string;
+  appId: string;
+  userId: string;
+  operation: Operation;
+  resourceType: PermissionResource['type'];
+  resource: string;
+  effect: 'allow' | 'exclude';
+  createdAt: string;
+}
+
+export interface PermissionRuleStore {
+  list(filter: { appId: string; userId: string }): StoredPermissionRule[] | Promise<StoredPermissionRule[]>;
+  add(rule: Omit<StoredPermissionRule, 'id' | 'createdAt'>): StoredPermissionRule | Promise<StoredPermissionRule>;
+  remove(id: string): boolean | Promise<boolean>;
+}
+
+export declare class PermissionEngine {
+  readonly appId: string;
+  readonly userId: string;
+  readonly profile: { id: ProfileId };
+  readonly timeoutMs: number;
+  evaluate(request: PermissionRequest, ctx?: { sessionId?: string; background?: boolean; signal?: AbortSignal; providerRestriction?: (request: PermissionRequest) => string | null; onRequest?: PermissionEngineOptions['onRequest']; timeoutMs?: number }): Promise<PermissionDecision>;
+  listRules(): Promise<StoredPermissionRule[]>;
+  removeRule(id: string): Promise<boolean>;
+  clearSession(sessionId: string): void;
+  describe(): Record<string, unknown>;
+  on(event: 'event', listener: (event: SecurityEvent) => void): this;
+  off(event: 'event', listener: (event: SecurityEvent) => void): this;
+}
+
+export interface SecurityEvent { type: string; at: string; [key: string]: unknown }
+
+export interface ToolViolation {
+  type: 'tool.unauthorized_execution' | 'tool.missing_enforcement' | 'tool.ambiguous_state' | 'tool.unexpected';
+  confirmed: boolean;
+  toolCallId: string;
+  name: string | null;
+  title: string | null;
+  kind: string | null;
+  statuses: string[];
+  permission: 'none' | 'allowed' | 'rejected';
+}
+
+export declare class ToolMonitor {
+  constructor(options?: { isKnownTool?: (name: string | null, call: unknown) => boolean; onViolation?: (violation: ToolViolation) => void; requirePermission?: boolean });
+  onToolEvent(event: { toolCallId?: string; name?: string; title?: string; kind?: string; status?: string; hasOutput?: boolean }): void;
+  onPermission(input: { toolCallId: string; decision: 'allow' | 'allowed' | 'reject' | 'rejected'; name?: string | null }): void;
+  evaluate(): { trusted: boolean; violations: ToolViolation[]; attempts: number; calls: TurnSecurity['calls'] };
+}
+
+/** Provider security descriptor (Layer A). */
+export interface ProviderSecurity {
+  providerId?: string;
+  enforcement: string;
+  profiles: ProfileId[];
+  testedVersions: string[];
+  limitations: string[];
+  mapper(toolCall: unknown, ctx: unknown): { operation: Operation; toolName: string | null; cwdDefault?: boolean };
+  isKnownTool(name: string | null): boolean;
+  restriction(request: PermissionRequest): string | null;
+  prepareJob(input: { profile: ProfileId; workspace?: string | null; baseDir?: string | null; appId?: string }): Promise<unknown>;
+  sweep?(input: { baseDir?: string | null; appId?: string }): unknown;
+  projectConfigIn?(dir: string): string[];
+}
+
+export interface SecuredConnectionOptions {
+  security: ProviderSecurity;
+  /** Returns an unstarted AcpProxyConnection-compatible connection for the job runtime. */
+  connect(runtime: { command: string; args: string[]; cwd: string; env: Record<string, string> }, policy: () => Record<string, unknown>): unknown;
+  engine: PermissionEngine;
+  workspace?: string | null;
+  appId?: string;
+  jobsDir?: string | null;
+  mcpServers?: () => string[];
+  appTools?: Record<string, string>;
+  background?: boolean;
+  hostTimeoutMs?: number;
+}
+
+/**
+ * Long-lived interactive connection under the restricted profile. Unknown requests are emitted as
+ * `session-event` `approval.required` events with `permission`; answer with resolvePermission().
+ */
+export declare class SecuredConnection {
+  constructor(options: SecuredConnectionOptions);
+  readonly running: boolean;
+  readonly profile: ProfileId;
+  readonly engine: PermissionEngine;
+  readonly hostCallback: NonNullable<PermissionEngineOptions['onRequest']>;
+  info: unknown;
+  start(): Promise<unknown>;
+  describeSecurity(): SecurityProfileInfo;
+  newSession(options: { cwd?: string; mcpServers?: Array<{ name: string; [key: string]: unknown }> }): Promise<unknown>;
+  openSession(options: { sessionId: string }): Promise<{ sessionId: string }>;
+  prompt(sessionId: string, text: string, options?: unknown): Promise<string>;
+  resolvePermission(requestKey: string, answer: boolean | { decision: 'allow' | 'deny'; scope?: PermissionScope }): boolean;
+  cancel(sessionId: string): boolean;
+  setConfigOption(sessionId: string, configId: string, value: unknown): Promise<unknown>;
+  sessionConfigOptions(sessionId: string): Promise<unknown>;
+  stop(): void;
+  on(event: 'session-event', listener: (sessionId: string, event: Record<string, unknown>) => void): this;
+  on(event: 'security', listener: (event: SecurityEvent) => void): this;
+  on(event: 'exit', listener: (...args: unknown[]) => void): this;
+}
+
+export function createPermissionEngine(options: PermissionEngineOptions): PermissionEngine;
+export function createMemoryRuleStore(): PermissionRuleStore;
+/** Atomic JSON file store; `file` must be absolute. */
+export function createJsonFileRuleStore(file: string): PermissionRuleStore;
+export function describeSecurityProfile(input: { provider: string | null; providerVersion?: string | null; profile?: ProfileId; enforcement?: string | null; verification?: SecurityProfileInfo['verification']; problems?: string[]; limitations?: string[]; checkedAt?: string | null }): SecurityProfileInfo;
+export function createSecuredConnection(options: SecuredConnectionOptions): SecuredConnection;
+export function opencodeProviderSecurity(options: { resolveBinary: () => string | null; sourceEnv?: Record<string, string | undefined> }): ProviderSecurity;
+export const PROFILES: Readonly<Record<ProfileId, Readonly<Record<string, unknown>>>>;
+export const OPERATIONS: Readonly<Record<string, Operation>>;
+export const security: {
+  createPermissionEngine: typeof createPermissionEngine;
+  PermissionEngine: typeof PermissionEngine;
+  OPERATIONS: typeof OPERATIONS;
+  PROFILES: typeof PROFILES;
+  normalizeRequest(params: unknown, ctx?: Record<string, unknown>): PermissionRequest;
+  canonicalizePath(input: string, options?: Record<string, unknown>): string;
+  isInside(root: string, target: string, platform?: string): boolean;
+  matchSensitive(canonicalPath: string, extra?: SensitiveExtras): string | null;
+  describeSecurityProfile: typeof describeSecurityProfile;
+  createMemoryRuleStore: typeof createMemoryRuleStore;
+  createJsonFileRuleStore: typeof createJsonFileRuleStore;
+  SECURITY_EVENT_TYPES: readonly string[];
+  redactText(text: string): string;
+  ToolMonitor: typeof ToolMonitor;
+  [key: string]: unknown;
+};
+
+// ---------------------------------------------------------------------------
 // Skill Engine (0.2.0, optional). Nothing below is used by createAgent().
 // ---------------------------------------------------------------------------
 
@@ -80,7 +333,7 @@ export type SkillErrorCode =
   | 'SOURCE_INVALID' | 'SOURCE_NOT_FOUND' | 'SOURCE_TOO_LARGE' | 'SOURCE_TOO_MANY_FILES'
   | 'NETWORK_ERROR' | 'RATE_LIMITED' | 'AUTH_REQUIRED' | 'TIMEOUT' | 'REDIRECT_BLOCKED' | 'PATH_UNSAFE'
   | 'SKILL_NOT_FOUND' | 'PROVIDER_REQUIRED' | 'INVALID_MODEL_OUTPUT' | 'VALIDATION_FAILED'
-  | 'CAPABILITY_INVALID' | 'PERMISSION_ESCALATION' | 'PORTING_AGENT_NOT_ISOLATED' | 'ISOLATION_BREACH' | 'CANCELLED'
+  | 'CAPABILITY_INVALID' | 'PERMISSION_ESCALATION' | 'PORTING_AGENT_NOT_ISOLATED' | 'ISOLATION_BREACH' | 'PROVIDER_CANCELLED' | 'CANCELLED'
   | 'JOB_NOT_FOUND' | 'PREVIEW_NOT_FOUND' | 'VERSION_NOT_FOUND' | 'ACTIVATION_BLOCKED'
   | 'STORAGE_ERROR' | 'STORAGE_CONFLICT' | 'BUDGET_EXCEEDED';
 
