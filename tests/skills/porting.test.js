@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createAgent, AcpConnection, skills, createSkillManager, createMockPortingAgent } = require('../../src/index');
-const { copyFixture, HOST_CAPABILITIES, FAKE_GITHUB_TOKEN, tmp } = require('./helpers');
+const { copyFixture, HOST_CAPABILITIES, FAKE_GITHUB_TOKEN, tmp, fakeSecurity } = require('./helpers');
 
 const { createCapabilityRegistry, resolveCapabilities, validateNativeSkill, buildPortingPrompt, importLocalSource, discoverSkills } = skills;
 const FAKE_ACP = path.join(__dirname, '..', 'fixtures', 'fake-acp-agent.js');
@@ -108,7 +108,7 @@ test('port creates a validated candidate and never activates it', async () => {
   assert.ok(listed.every((s) => s.active_version === null), 'nothing is active after port');
   const doc = await manager.get('alpha-writing', { version: '1' });
   assert.equal(doc.schema_version, '1.0');
-  assert.equal(doc.provenance.porting_template_version, '1.0.0');
+  assert.equal(doc.provenance.porting_template_version, '1.1.0');
   assert.equal(doc.provenance.provider, 'mock');
   assert.equal(doc.provenance.capability_fingerprint, manager.capabilities.fingerprint());
   assert.ok(doc.references.some((r) => r.path === 'shared/glossary.md' && r.shared));
@@ -231,8 +231,8 @@ test('cancellation and resume after an interrupted job', async () => {
 function fakeProvider({ isolated = true } = {}) {
   return {
     id: 'fake',
-    // The fake ACP agent has no tools of its own.
-    ...(isolated ? { async verifyIsolation({ workspace }) { return { verified: true, mode: 'no_tools', provider: 'fake', workspace, problems: [] }; } } : {}),
+    // The fake ACP agent has no tools of its own; provider security is a test double.
+    ...(isolated ? { security: fakeSecurity() } : {}),
     kind: 'acp',
     label: 'fake',
     capabilities: { streaming: true, cancellation: true, sessionResume: true, toolCalls: true, mcp: true, mcpTransports: ['http'], files: false, images: false },

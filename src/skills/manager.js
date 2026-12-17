@@ -260,7 +260,11 @@ class SkillManager extends EventEmitter {
               maxAttempts: job.options.maxAttempts,
               sourceBudget: this.sourceBudget,
               now: this.now,
-              onAttempt: (a) => this.emitEvent('progress', { operation: job.type, jobId: job.id, skillId: item.skill_id, stage: 'attempt', attempt: a.attempt, omittedSources: a.omitted.length }),
+              onAttempt: (a) => this.emitEvent('progress', { operation: job.type, jobId: job.id, skillId: item.skill_id, stage: 'attempt', attempt: a.attempt, omittedSources: a.omitted.length, promptChars: a.promptChars || null }),
+              onAttemptResult: (r) => {
+                item.attempt_log = [...(Array.isArray(item.attempt_log) ? item.attempt_log : []), { ...r, at: nowIso(this.now) }].slice(-10);
+                this.emitEvent('progress', { operation: job.type, jobId: job.id, skillId: item.skill_id, stage: 'attempt_result', ...r });
+              },
             });
             await this.store.put(`skills/${item.skill_id}/versions/${version}`, ported.doc, { ifAbsent: true });
             await this.store.put(`skills/${item.skill_id}/reports/${version}`, {
@@ -291,7 +295,7 @@ class SkillManager extends EventEmitter {
           item.status = cancelled ? 'cancelled' : (isSkillError(err) && err.code === 'PROVIDER_REQUIRED' ? 'provider_required' : 'failed');
           item.error = errorSummary(err, redactSecrets);
           if (err && err.details && err.details.errors) item.error.validation = err.details.errors.slice(0, 20);
-          if (isSkillError(err) && (err.code === 'ISOLATION_BREACH' || err.code === 'PORTING_AGENT_NOT_ISOLATED')) halted = errorSummary(err, redactSecrets);
+          if (isSkillError(err) && (err.code === 'ISOLATION_BREACH' || err.code === 'PORTING_AGENT_NOT_ISOLATED' || err.code === 'RATE_LIMITED')) halted = errorSummary(err, redactSecrets);
           this.emitEvent('progress', { operation: job.type, jobId: job.id, skillId: item.skill_id, stage: item.status, error: item.error });
         }
         await save();
@@ -315,7 +319,7 @@ class SkillManager extends EventEmitter {
   async buildPreview(job) {
     const items = [];
     for (const item of job.items) {
-      const entry = { skill_id: item.skill_id, status: item.status, candidate_version: item.candidate_version, error: item.error };
+      const entry = { skill_id: item.skill_id, status: item.status, candidate_version: item.candidate_version, error: item.error, attempt_log: Array.isArray(item.attempt_log) ? item.attempt_log : [] };
       if (item.status === 'ported') {
         const doc = await this.store.get(`skills/${item.skill_id}/versions/${item.candidate_version}`);
         const report = await this.store.get(`skills/${item.skill_id}/reports/${item.candidate_version}`);

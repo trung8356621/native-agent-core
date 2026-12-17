@@ -107,4 +107,37 @@ const HOST_CAPABILITIES = [
   { id: 'article.publish', description: 'Publish an article to the site', permissions: ['write'] },
 ];
 
-module.exports = { FIXTURE_REPO, FAKE_GITHUB_TOKEN, tmp, fixtureFiles, copyFixture, blobSha, commitSha, fakeGithub, fixtureRepo, HOST_CAPABILITIES };
+/**
+ * Provider security double for fake providers: private job dirs with cleanup and a controllable
+ * verification result. `state` lets a test simulate provider state changes after a turn.
+ */
+function fakeSecurity({ verified = true, problems = ['fake verification failure'], state = null, isKnownTool = null } = {}) {
+  const { genericMapper } = require('../../src/security/operations');
+  const jobs = [];
+  return {
+    jobs,
+    enforcement: 'cooperative-provider-permission',
+    profiles: ['skill-porting', 'restricted'],
+    testedVersions: ['fake'],
+    mapper: genericMapper,
+    isKnownTool: isKnownTool || (() => true),
+    restriction: () => null,
+    limitations: ['test double'],
+    async prepareJob({ profile, workspace }) {
+      const root = tmp('nac-job-');
+      const cwd = profile === 'restricted' && workspace ? workspace : path.join(root, 'workspace');
+      fs.mkdirSync(cwd, { recursive: true });
+      const job = {
+        id: path.basename(root), root, cwd, profile, privateWorkspace: cwd.startsWith(root), cleaned: false,
+        runtime: null,
+        async verify() { return { verified, version: 'fake', agents: 1, checkedAt: new Date().toISOString(), problems: verified ? [] : problems }; },
+        async inspectState() { return state ? state() : { verified: true, status: 'clean', problems: [] }; },
+        async cleanup() { fs.rmSync(root, { recursive: true, force: true }); job.cleaned = true; return { removed: true, root }; },
+      };
+      jobs.push(job);
+      return job;
+    },
+  };
+}
+
+module.exports = { FIXTURE_REPO, FAKE_GITHUB_TOKEN, tmp, fixtureFiles, copyFixture, blobSha, commitSha, fakeGithub, fixtureRepo, HOST_CAPABILITIES, fakeSecurity };

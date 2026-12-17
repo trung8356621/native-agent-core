@@ -1,7 +1,7 @@
 'use strict';
 
 const NATIVE_SKILL_SCHEMA_VERSION = '1.0';
-const PORTING_TEMPLATE_VERSION = '1.0.0';
+const PORTING_TEMPLATE_VERSION = '1.1.0';
 const ENGINE_VERSION = '0.2.0';
 
 const ITEM_ID = '^[a-z0-9][a-z0-9._-]{0,79}$';
