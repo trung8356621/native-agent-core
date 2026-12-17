@@ -7,7 +7,8 @@
  * - a private HOME / USERPROFILE / APPDATA / LOCALAPPDATA / XDG_* / TEMP tree, so the user's real
  *   OpenCode config, plugins, custom tools, MCP servers, database and saved "Always allow" rules
  *   are never loaded and never written;
- * - `opencode --standalone acp`, so the process never attaches to a running background service;
+ * - its own OpenCode server: with private state directories `opencode acp` cannot discover the
+ *   user's background service (verification commands also run with `--standalone`);
  * - an allowlisted environment (no provider keys, no OPENCODE_* overrides);
  * - a mandatory permission config in the private global config: every tool asks
  *   (`"*": "ask"`), and the tools that were observed to run without asking are denied by name.
@@ -272,7 +273,10 @@ function createOpenCodeJob({ binary, profile, workspace = null, baseDir = null, 
     if (!fs.existsSync(cwd)) fs.mkdirSync(cwd, { recursive: true });
   }
   const env = privateEnv(root, sourceEnv);
-  const args = ['--standalone', 'acp'];
+  // `opencode acp` has no --standalone flag (2.5.1). Shared-server reuse is prevented by the private
+  // HOME/XDG state: the background service is discovered through those directories, so a job only
+  // sees its own server. The library canary checks that the job's private database is the one used.
+  const args = ['acp'];
   let cleaned = false;
 
   const job = {

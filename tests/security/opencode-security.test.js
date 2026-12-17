@@ -63,12 +63,12 @@ test('rule evaluation: default allow fails, gated rules pass, a later allow or a
   assert.equal(oc.parseJsonArray('not json'), null);
 });
 
-test('private job: private HOME/XDG/TEMP, allowlisted env, standalone ACP, mandatory config, never the user config', () => {
+test('private job: private HOME/XDG/TEMP, allowlisted env, own server, mandatory config, never the user config', () => {
   const base = jobsBase();
   const userEnv = { PATH: '/usr/bin', HOME: '/home/real', USERPROFILE: 'C:\\Users\\real', OPENAI_API_KEY: 'sk-test', OPENCODE_CONFIG: '/home/real/x.json', OPENCODE_CONFIG_DIR: '/home/real/.oc', GITHUB_TOKEN: 'ghp_x', HTTPS_PROXY: 'http://proxy:8080', SystemRoot: 'C:\\Windows' };
   const job = oc.createOpenCodeJob({ binary: 'opencode', profile: 'skill-porting', baseDir: base, sourceEnv: userEnv });
   try {
-    assert.deepEqual(job.runtime.args, ['--standalone', 'acp']);
+    assert.deepEqual(job.runtime.args, ['acp']);
     assert.ok(job.root.startsWith(path.resolve(base)));
     assert.ok(job.cwd.startsWith(job.root), 'porting workspace is private');
     for (const k of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'TEMP', 'TMP', 'TMPDIR']) {
