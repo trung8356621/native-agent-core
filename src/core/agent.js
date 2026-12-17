@@ -11,6 +11,12 @@ const { McpRegistry } = require('../mcp/registry');
 const { createMemoryStorage, createConsoleLogger, assertAppId, defaultRedact } = require('../storage/memory');
 const { envelope, normalizeProviderEvent } = require('../session/events');
 const { serializePolicy } = require('../permission/policy');
+const { createPermissionEngine, PermissionEngine } = require('../security/engine');
+const { getProfile, describeSecurityProfile } = require('../security/profiles');
+const { normalizeRequest, OPERATIONS } = require('../security/operations');
+const { ToolMonitor } = require('../security/tool-monitor');
+const { snapshotTree, diffSnapshots } = require('../security/snapshot');
+const { securityEvent } = require('../security/events');
 
 const SESSION_STATES = Object.freeze([
   'created', 'initializing', 'ready', 'running', 'waiting_permission',
@@ -60,6 +66,56 @@ class NativeAgent extends EventEmitter {
     this.runtimes = new Map();
     this.sessions = new Map();
     this.closed = false;
+    // Execution profile for new sessions (standard = 0.1.x behavior) and the application permission engine.
+    this.profile = getProfile(options.profile || 'standard').id;
+    this.jobsDir = options.jobsDir ? path.resolve(options.jobsDir) : null;
+    this.permissionEngine = options.permissions instanceof PermissionEngine
+      ? options.permissions
+      : (options.permissions && typeof options.permissions === 'object'
+        ? createPermissionEngine({ appId: this.appId, profile: 'restricted', ...options.permissions })
+        : null);
+    this.swept = new Set();
+    // Tool name → application capability id, for MCP or provider tools that implement app capabilities.
+    this.appTools = options.appTools && typeof options.appTools === 'object' ? { ...options.appTools } : null;
+  }
+
+  /**
+   * Machine-readable security description of a provider in a profile (no verification run).
+   * Use verifySecurity() for a live check.
+   */
+  describeSecurity({ providerId = this.defaultProviderId, profile = this.profile } = {}) {
+    const provider = this.providers.get(providerId);
+    const p = getProfile(profile);
+    if (!provider) return describeSecurityProfile({ provider: providerId || null, profile: p.id, verification: 'unsupported', problems: [`unknown provider: ${providerId}`] });
+    if (!p.secured) return describeSecurityProfile({ provider: provider.id, profile: p.id, enforcement: 'provider-default', verification: 'not_applicable' });
+    const sec = provider.security;
+    if (!sec || !Array.isArray(sec.profiles) || !sec.profiles.includes(p.id)) {
+      return describeSecurityProfile({ provider: provider.id, profile: p.id, enforcement: 'none', verification: 'unsupported', problems: [`provider ${provider.id} has no verified ${p.id} profile`] });
+    }
+    return describeSecurityProfile({ provider: provider.id, profile: p.id, enforcement: sec.enforcement, verification: 'not_verified', limitations: sec.limitations || [] });
+  }
+
+  /**
+   * Run the provider's security verification for a profile in a throwaway private job and clean up.
+   * Never throws. `verification` is 'verified', 'failed' or 'unsupported'.
+   */
+  async verifySecurity({ providerId = this.defaultProviderId, profile = 'skill-porting', workspace = null } = {}) {
+    const described = this.describeSecurity({ providerId, profile });
+    if (described.verification !== 'not_verified') return { ...described, verified: false };
+    const provider = this.providers.get(providerId);
+    let job = null;
+    try {
+      job = await provider.security.prepareJob({ profile, workspace, baseDir: this.jobsDir, appId: this.appId });
+      const result = await job.verify();
+      return {
+        ...describeSecurityProfile({ provider: provider.id, providerVersion: result.version || null, profile, enforcement: provider.security.enforcement, verification: result.verified ? 'verified' : 'failed', problems: result.problems || [], limitations: provider.security.limitations || [], checkedAt: result.checkedAt || null }),
+        verified: result.verified === true,
+      };
+    } catch (err) {
+      return { ...described, verification: 'failed', verified: false, problems: [`verification failed: ${defaultRedact(err && err.message ? err.message : String(err))}`] };
+    } finally {
+      if (job) { try { await job.cleanup(); } catch { /* best effort */ } }
+    }
   }
 
   readSecret(id) {
@@ -111,33 +167,43 @@ class NativeAgent extends EventEmitter {
    */
   async verifyIsolation({ providerId = this.defaultProviderId, mode = 'no_tools' } = {}) {
     const base = { verified: false, mode, provider: providerId || null, workspace: this.workspace, problems: [] };
-    const provider = providerId ? this.providers.get(providerId) : null;
-    if (!provider) return { ...base, problems: [`unknown provider: ${providerId}`] };
+    if (mode !== 'no_tools') return { ...base, problems: [`unsupported isolation mode: ${mode}`] };
     if (this.mcp.list().length) return { ...base, problems: ['MCP servers are registered on this agent'] };
-    const policy = this.permissionPolicy || {};
-    if (policy.autoAllowTools === true || (Array.isArray(policy.allowedTools) && policy.allowedTools.length)) {
-      return { ...base, problems: ['the permission policy allows tools'] };
-    }
-    if (typeof provider.verifyIsolation !== 'function') return { ...base, problems: [`provider ${provider.id} cannot verify tool isolation`] };
-    try {
-      const result = await provider.verifyIsolation({ workspace: this.workspace, mode });
-      return { ...base, ...result, verified: !!(result && result.verified === true), problems: (result && result.problems) || [] };
-    } catch (err) {
-      return { ...base, problems: [`isolation check failed: ${defaultRedact(err && err.message ? err.message : String(err))}`] };
-    }
+    const result = await this.verifySecurity({ providerId, profile: 'skill-porting' });
+    return { ...base, ...result, mode, verified: result.verified === true, problems: result.problems || [] };
   }
 
-  async createSession({ providerId = this.defaultProviderId, resumeSessionId = null } = {}) {
+  /**
+   * @param {object} [opts]
+   * @param {string} [opts.providerId]
+   * @param {string} [opts.resumeSessionId] standard profile only
+   * @param {'standard'|'restricted'|'skill-porting'} [opts.profile] defaults to the agent profile
+   * @param {string} [opts.workspace] restricted profile: directory the provider works in (default: agent workspace)
+   * @param {boolean} [opts.background] unknown permission requests are rejected without asking
+   */
+  async createSession({ providerId = this.defaultProviderId, resumeSessionId = null, profile = this.profile, workspace = null, background = false } = {}) {
     this.assertOpen();
     const provider = this.requireProvider(providerId);
+    const prof = getProfile(profile);
     const availability = await provider.availability();
-    if (!isUsable(availability.status) && availability.status !== STATUS.AVAILABLE) {
-      throw tagged(availability.status || 'unavailable', availability.reason || `Provider ${providerId} is not usable.`);
-    }
     if (provider.kind === 'planned' || availability.status === STATUS.POLICY_BLOCKED) {
       throw tagged('policy_blocked', availability.reason || 'Provider is policy blocked.');
     }
-    const session = new AgentSession(this, provider, { resumeSessionId });
+    // Secured profiles replace the platform risk gate with the provider's own verification; an
+    // installed provider blocked only by that gate may still run once its job verifies.
+    const securedUsable = prof.secured && availability.status === STATUS.SECURITY_BLOCKED && availability.installed === true;
+    if (!isUsable(availability.status) && availability.status !== STATUS.AVAILABLE && !securedUsable) {
+      throw tagged(availability.status || 'unavailable', availability.reason || `Provider ${providerId} is not usable.`);
+    }
+    if (prof.secured) {
+      const sec = provider.security;
+      if (!sec || !Array.isArray(sec.profiles) || !sec.profiles.includes(prof.id)) {
+        throw tagged('security_blocked', `Provider ${provider.id} has no verified ${prof.id} profile.`);
+      }
+      if (resumeSessionId) throw tagged('unsupported', 'Secured sessions cannot resume provider sessions.');
+      if (prof.id === 'skill-porting' && this.mcp.list().length) throw tagged('security_blocked', 'The skill-porting profile does not allow MCP servers.');
+    }
+    const session = new AgentSession(this, provider, { resumeSessionId, profile: prof.id, workspace, background });
     this.sessions.set(session.id, session);
     this.publish(session, 'session.created', { state: session.state });
     await session.initialize();
@@ -199,7 +265,7 @@ class NativeAgent extends EventEmitter {
 }
 
 class AgentSession extends EventEmitter {
-  constructor(agent, provider, { resumeSessionId = null } = {}) {
+  constructor(agent, provider, { resumeSessionId = null, profile = 'standard', workspace = null, background = false } = {}) {
     super();
     this.agent = agent;
     this.provider = provider;
@@ -211,11 +277,115 @@ class AgentSession extends EventEmitter {
     this.running = false;
     this.listenersBound = false;
     this.conn = null;
+    this.profile = profile;
+    this.secured = getProfile(profile).secured;
+    this.background = background === true;
+    this.requestedWorkspace = workspace ? path.resolve(workspace) : null;
+    this.job = null;
+    this.engine = null;
+    this.verification = null;
+    this.turnGuard = null;
+    this.ownConnection = false;
+  }
+
+  /** Machine-readable security state of this session. */
+  get security() {
+    if (!this.secured) return describeSecurityProfile({ provider: this.provider.id, profile: this.profile, verification: 'not_applicable' });
+    const v = this.verification || {};
+    return describeSecurityProfile({
+      provider: this.provider.id, providerVersion: v.version || null, profile: this.profile,
+      enforcement: this.provider.security.enforcement, verification: v.verified ? 'verified' : (this.verification ? 'failed' : 'not_verified'),
+      problems: v.problems || [], limitations: this.provider.security.limitations || [], checkedAt: v.checkedAt || null,
+    });
+  }
+
+  securityEvent(type, data = {}) {
+    const event = securityEvent(type, { profile: this.profile, provider: this.provider.id, ...data });
+    this.agent.publish(this, 'security', { security: event });
+    return event;
+  }
+
+  async initializeSecured() {
+    const agent = this.agent;
+    const sec = this.provider.security;
+    if (!agent.swept.has(this.provider.id) && typeof sec.sweep === 'function') {
+      agent.swept.add(this.provider.id);
+      try { sec.sweep({ baseDir: agent.jobsDir, appId: agent.appId }); } catch { /* best effort */ }
+    }
+    if (this.profile === 'skill-porting') {
+      this.engine = createPermissionEngine({ appId: agent.appId, profile: 'skill-porting', interactive: false });
+    } else {
+      this.engine = agent.permissionEngine || createPermissionEngine({ appId: agent.appId, profile: 'restricted', interactive: false });
+      if (this.engine.profile.id !== this.profile) throw tagged('invalid_config', `The permission engine profile (${this.engine.profile.id}) does not match the session profile (${this.profile}).`);
+    }
+    this.onEngineEvent = (event) => { if (event.sessionId === this.id) agent.publish(this, 'security', { security: event }); };
+    this.engine.on('event', this.onEngineEvent);
+    const detected = this.provider.detect ? await this.provider.detect() : { available: true };
+    if (detected && detected.available === false) throw tagged('not_installed', 'Native runtime is not installed.');
+    const workspace = this.profile === 'restricted' ? (this.requestedWorkspace || agent.workspace) : null;
+    this.job = await sec.prepareJob({ profile: this.profile, workspace, baseDir: agent.jobsDir, appId: agent.appId });
+    this.verification = await this.job.verify();
+    if (!this.verification || this.verification.verified !== true) {
+      this.securityEvent('security.verification_failed', { problems: (this.verification && this.verification.problems) || [], version: this.verification && this.verification.version });
+      await this.disposeJob('verification_failed');
+      const err = tagged('security_blocked', `Provider security could not be verified: ${((this.verification && this.verification.problems) || []).slice(0, 3).join('; ') || 'unknown reason'}`);
+      err.security = this.security;
+      throw err;
+    }
+    this.securityEvent('security.verified', { version: this.verification.version, agents: this.verification.agents });
+    const timeoutMs = this.engine.timeoutMs + 5000;
+    const policy = () => ({ mode: this.profile === 'skill-porting' ? 'reject_all' : 'delegate', permissionTimeoutMs: timeoutMs });
+    this.conn = this.provider.connect(detected, policy, { job: this.job });
+    this.ownConnection = true;
+    this.conn.on('exit', () => { if (this.turnGuard) this.turnGuard.exited = true; });
+    await this.conn.start();
+    try { this.cwd = fs.realpathSync.native(this.job.cwd); } catch { this.cwd = this.job.cwd; }
+  }
+
+  async disposeJob(reason) {
+    if (this.conn && this.ownConnection) {
+      const child = this.conn.child || null;
+      try { this.conn.stop(); } catch { /* already stopped */ }
+      // Windows keeps a directory locked while a process uses it as its working directory.
+      if (child && child.exitCode === null && child.signalCode === null) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 5000);
+          child.once('exit', () => { clearTimeout(timer); resolve(); });
+        });
+      }
+    }
+    if (this.engine && this.onEngineEvent) this.engine.off('event', this.onEngineEvent);
+    if (this.engine) this.engine.clearSession(this.id);
+    if (!this.job) return;
+    const job = this.job;
+    this.job = null;
+    const result = await job.cleanup();
+    this.securityEvent(result.removed ? 'job.cleanup' : 'job.cleanup_failed', { reason, jobId: job.id, error: result.error || null });
   }
 
   async initialize() {
     this.state = 'initializing';
     fs.mkdirSync(this.agent.workspace, { recursive: true });
+    if (this.secured) {
+      try {
+        await this.initializeSecured();
+      } catch (err) {
+        await this.disposeJob('initialize_failed').catch(() => {});
+        this.state = 'failed';
+        throw err;
+      }
+      const mcpServers = this.agent.mcp.sessionEntries();
+      if (mcpServers.some((s) => s.type === 'http') && this.conn.info && this.conn.info.mcpHttp === false) {
+        throw tagged('unsupported', 'Provider does not support HTTP MCP.');
+      }
+      const created = await this.conn.newSession({ cwd: this.cwd, mcpServers });
+      this.providerSessionId = typeof created === 'string' ? created : created.sessionId;
+      this.configOptions = created && created.configOptions ? created.configOptions : [];
+      this.bind();
+      this.state = 'ready';
+      this.agent.publish(this, 'session.ready', { state: this.state, providerSessionId: this.providerSessionId, security: this.security });
+      return;
+    }
     this.conn = await this.agent.runtimeFor(this.provider);
     const mcpServers = this.agent.mcp.sessionEntries();
     if (mcpServers.some((s) => s.type === 'http') && this.conn.info && this.conn.info.mcpHttp === false) {
@@ -246,6 +416,7 @@ class AgentSession extends EventEmitter {
     if (this.listenersBound || !this.conn) return;
     this.onProviderEvent = (sessionId, event) => {
       if (sessionId !== this.providerSessionId) return;
+      if (this.secured && this.onSecuredEvent(event) === false) return;
       const mapped = normalizeProviderEvent(event);
       if (event.type === 'approval.required') this.state = 'waiting_permission';
       if (event.type === 'tool.allowed' || event.type === 'tool.blocked') this.state = this.running ? 'running' : this.state;
@@ -255,7 +426,133 @@ class AgentSession extends EventEmitter {
     this.listenersBound = true;
   }
 
-  async run({ prompt, onEvent = null, signal = null, model = null, timeoutMs = 0 } = {}) {
+  /**
+   * Secured sessions: feed the tool monitor and decide permission requests with the engine.
+   * Returns false for events that must not reach consumers (raw provider approvals).
+   */
+  onSecuredEvent(event) {
+    const guard = this.turnGuard;
+    if (event.type === 'tool.started' || event.type === 'tool.updated' || event.type === 'tool.completed') {
+      if (guard) guard.monitor.onToolEvent(event);
+      return true;
+    }
+    if (event.type === 'tool.blocked' && event.toolCallId) {
+      if (guard) guard.monitor.onPermission({ toolCallId: event.toolCallId, decision: 'reject', name: event.name || null });
+      if (this.profile === 'skill-porting' && event.request && event.by === 'policy') {
+        const request = normalizeRequest(event.request, { cwd: this.cwd, mapper: this.provider.security.mapper });
+        this.securityEvent('permission.decided', { sessionId: this.id, toolCallId: event.toolCallId, toolName: request.toolName, operation: request.operation, decision: 'reject', layer: 'profile', reason: 'the skill-porting profile rejects every tool request' });
+      }
+      return true;
+    }
+    if (event.type === 'tool.allowed') return true;
+    if (event.type === 'approval.required') {
+      this.decideSecured(event);
+      return false;
+    }
+    return true;
+  }
+
+  async decideSecured(event) {
+    const guard = this.turnGuard;
+    let result = { decision: 'reject' };
+    try {
+      const request = normalizeRequest(event.request || {}, {
+        cwd: this.cwd,
+        mapper: this.provider.security.mapper,
+        mcpServers: this.agent.mcp.list().map((s) => s.name),
+        appTools: this.agent.appTools || null,
+      });
+      result = await this.engine.evaluate(request, {
+        sessionId: this.id,
+        background: this.background,
+        signal: guard ? guard.abort.signal : null,
+        providerRestriction: this.provider.security.restriction,
+      });
+      if (result.decision === 'allow' && guard && [OPERATIONS.FILE_WRITE, OPERATIONS.FILE_EDIT, OPERATIONS.FILE_DELETE].includes(request.operation)) {
+        for (const r of request.resources) if (r.type === 'path') guard.allowedPaths.push(r.value);
+      }
+    } catch {
+      result = { decision: 'reject' };
+    }
+    const allow = result.decision === 'allow' && !(guard && guard.halted);
+    if (guard && event.toolCallId) guard.monitor.onPermission({ toolCallId: event.toolCallId, decision: allow ? 'allow' : 'reject' });
+    try { this.conn.resolvePermission(event.requestKey, allow); } catch { /* provider gone */ }
+  }
+
+  async run(args = {}) {
+    if (!this.secured) return this.runTurn(args);
+    if (this.running) throw tagged('busy', 'A turn is already running in this session.');
+    if (!this.job) throw tagged('offline', 'Secured session has no active job.');
+    const guard = {
+      abort: new AbortController(),
+      halted: false,
+      exited: false,
+      allowedPaths: [],
+      violations: [],
+      monitor: null,
+    };
+    guard.monitor = new ToolMonitor({
+      isKnownTool: this.provider.security.isKnownTool,
+      onViolation: (v) => {
+        if (v.type === 'tool.unexpected' && v.permission !== 'none' && !v.statuses.includes('completed')) return;
+        guard.violations.push(v);
+        if (!guard.halted) { guard.halted = true; guard.abort.abort(); this.cancel(); }
+      },
+    });
+    // The library's own runtime directory (ACP trace) may sit inside the workspace; it is not provider output.
+    const ignore = [this.agent.runtimeDir];
+    const before = snapshotTree(this.cwd, { ignore });
+    this.turnGuard = guard;
+    let result;
+    let failure = null;
+    try {
+      result = await this.runTurn(args);
+    } catch (err) {
+      failure = err;
+    } finally {
+      this.turnGuard = null;
+    }
+    const evaluation = guard.monitor.evaluate();
+    const critical = evaluation.violations.filter((v) => !(v.type === 'tool.unexpected' && v.permission !== 'none' && !v.statuses.includes('completed')));
+    const fsDiff = diffSnapshots(before, snapshotTree(this.cwd, { ignore }), {
+      allow: (rel, change) => {
+        const abs = path.join(this.cwd, rel);
+        return guard.allowedPaths.some((p) => samePath(p, abs) || (change === 'created' && isAncestor(abs, p)));
+      },
+    });
+    let state = { verified: true, problems: [] };
+    try { state = this.job ? await this.job.inspectState({ phase: 'after' }) : state; } catch (err) { state = { verified: null, problems: [String(err && err.message)] }; }
+    const events = [];
+    for (const v of critical) events.push(this.securityEvent(v.type, { sessionId: this.id, turnId: this.turnId, ...v }));
+    for (const v of evaluation.violations.filter((x) => !critical.includes(x))) events.push(this.securityEvent(v.type, { sessionId: this.id, turnId: this.turnId, severity: 'warning', ...v }));
+    if (fsDiff.changes.length) events.push(this.securityEvent('workspace.unexpected_change', { sessionId: this.id, turnId: this.turnId, changes: fsDiff.changes.slice(0, 50) }));
+    if (state.verified === false) events.push(this.securityEvent('state.unexpected_change', { sessionId: this.id, turnId: this.turnId, problems: state.problems }));
+    if (state.verified === null) events.push(this.securityEvent('state.not_verified', { sessionId: this.id, turnId: this.turnId, problems: state.problems }));
+    const trusted = critical.length === 0 && fsDiff.changes.length === 0 && state.verified !== false;
+    const security = {
+      profile: this.profile,
+      trusted,
+      attempts: evaluation.attempts,
+      calls: evaluation.calls,
+      violations: critical,
+      warnings: evaluation.violations.filter((x) => !critical.includes(x)),
+      filesystem: { changes: fsDiff.changes.slice(0, 50), truncated: fsDiff.truncated },
+      state: { status: state.status || (state.verified === null ? 'not-verified' : 'clean'), problems: state.problems || [] },
+    };
+    if (!trusted) {
+      this.securityEvent('turn.discarded', { sessionId: this.id, turnId: this.turnId, reason: critical[0] ? critical[0].type : (fsDiff.changes.length ? 'workspace.unexpected_change' : 'state.unexpected_change') });
+      const err = tagged('security_violation', `Security enforcement could not be established for this turn (${critical[0] ? critical[0].type : (fsDiff.changes.length ? 'unexpected filesystem change' : 'unexpected provider state change')}). The output was discarded.`);
+      err.security = security;
+      throw err;
+    }
+    if (failure) {
+      failure.security = security;
+      throw failure;
+    }
+    return { ...result, security };
+  }
+
+  async runTurn({ prompt, onEvent = null, signal = null, model = null, timeoutMs = 0 } = {}) {
     if (this.state === 'closed') throw tagged('offline', 'Session is closed.');
     if (this.running) throw tagged('busy', 'A turn is already running in this session.');
     const text = String(prompt || '');
@@ -333,11 +630,23 @@ class AgentSession extends EventEmitter {
     if (this.running) this.cancel();
     if (this.conn && this.onProviderEvent) this.conn.off('session-event', this.onProviderEvent);
     this.listenersBound = false;
+    if (this.secured) await this.disposeJob('session_closed').catch(() => {});
     this.state = 'closed';
     this.agent.storage.sessions && this.agent.storage.sessions.delete(this.id);
     this.agent.publish(this, 'session.closed', { state: 'closed' });
     this.removeAllListeners();
   }
+}
+
+function samePath(a, b) {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function isAncestor(dir, file) {
+  const d = process.platform === 'win32' ? dir.toLowerCase() : dir;
+  const f = process.platform === 'win32' ? file.toLowerCase() : file;
+  const rel = path.relative(d, f);
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
 function timeout(ms) {

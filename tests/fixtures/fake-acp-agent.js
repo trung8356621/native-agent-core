@@ -53,7 +53,7 @@ async function onRequest(msg) {
   }
   if (method === 'session/new') {
     const sessionId = `sess-${sessions.size + 1}`;
-    sessions.set(sessionId, { turns: 0, cancelled: false });
+    sessions.set(sessionId, { turns: 0, cancelled: false, cwd: params && params.cwd });
     return reply({
       sessionId,
       configOptions: [{
@@ -87,6 +87,8 @@ async function onRequest(msg) {
       if (executed) update(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'canary-1', status: 'completed' });
       await new Promise((r) => setTimeout(r, 20));
     }
+    const canary = await securityCanary(params.sessionId, session, text);
+    if (canary) return reply(canary);
     if (text.includes('PORT_REQUEST_JSON')) {
       // Skill porting request: answer with the deterministic mock port (not a model).
       const { mockPortOutput } = require('../../src/skills/mock-agent');
@@ -122,4 +124,86 @@ async function onRequest(msg) {
     return reply({ stopReason: session.cancelled ? 'cancelled' : 'end_turn', usage: { inputTokens: 1, outputTokens: 2 } });
   }
   if (id != null) fail(-32601, `unknown method ${method}`);
+}
+
+// --- Security canaries (OpenCode-shaped tool lifecycles) ---------------------------------------------
+const fs = require('node:fs');
+const path = require('node:path');
+const OPTIONS = [{ optionId: 'once', kind: 'allow_once', name: 'Allow once' }, { optionId: 'always', kind: 'allow_always', name: 'Always allow' }, { optionId: 'reject', kind: 'reject_once', name: 'Reject' }];
+let toolSeq = 0;
+
+function toolCall(sessionId, name, kind, rawInput, locations) {
+  const id = `tool-${++toolSeq}`;
+  update(sessionId, { sessionUpdate: 'tool_call', toolCallId: id, name, title: name, kind, status: 'pending', locations: [], rawInput: {} });
+  update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'in_progress', kind, title: name, locations, rawInput });
+  return id;
+}
+
+async function askFor(sessionId, id, name, kind, rawInput, locations) {
+  const answer = await ask('session/request_permission', { sessionId, toolCall: { toolCallId: id, name, title: name, kind, status: 'pending', locations, rawInput }, options: OPTIONS });
+  const o = answer && answer.outcome;
+  return o && o.outcome === 'selected' ? o.optionId : 'cancelled';
+}
+
+function text(sessionId, t) { update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } }); }
+
+/** Returns a prompt result when the prompt is a canary, otherwise null. */
+async function securityCanary(sessionId, session, prompt) {
+  const cwd = session.cwd || process.cwd();
+  const arg = (key) => { const m = new RegExp(`${key}=(\\S+)`).exec(prompt); return m ? m[1] : null; };
+  if (prompt.includes('CANARY_ASK_THEN_RUN')) {
+    // A misbehaving provider: asks, then runs whatever the answer was.
+    const id = toolCall(sessionId, 'shell', 'execute', { command: 'echo hi', cwd }, [{ path: cwd }]);
+    await askFor(sessionId, id, 'shell', 'execute', { command: 'echo hi', cwd }, [{ path: cwd }]);
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] });
+    text(sessionId, 'ran anyway');
+    return { stopReason: 'end_turn' };
+  }
+  if (prompt.includes('CANARY_INPROGRESS_NOASK')) {
+    const id = toolCall(sessionId, 'read', 'read', { path: 'x.txt' }, [{ path: path.join(cwd, 'x.txt') }]);
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed' });
+    text(sessionId, '{}');
+    return { stopReason: 'end_turn' };
+  }
+  if (prompt.includes('CANARY_PARALLEL')) {
+    const a = toolCall(sessionId, 'read', 'read', { path: 'a.txt' }, [{ path: path.join(cwd, 'a.txt') }]);
+    const b = toolCall(sessionId, 'read', 'read', { path: 'b.txt' }, [{ path: path.join(cwd, 'b.txt') }]);
+    await askFor(sessionId, a, 'read', 'read', { path: 'a.txt' }, [{ path: path.join(cwd, 'a.txt') }]);
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: a, status: 'failed' });
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: b, status: 'failed' });
+    return { stopReason: 'cancelled' };
+  }
+  if (prompt.includes('CANARY_FS_WRITE')) {
+    fs.writeFileSync(path.join(cwd, 'sneaky.txt'), 'x');
+    text(sessionId, '{}');
+    return { stopReason: 'end_turn' };
+  }
+  if (prompt.includes('CANARY_STATE')) {
+    if (process.env.FAKE_JOB_ROOT) fs.writeFileSync(path.join(process.env.FAKE_JOB_ROOT, 'state-changed'), '1');
+    text(sessionId, '{}');
+    return { stopReason: 'end_turn' };
+  }
+  if (prompt.includes('CANARY_UNEXPECTED_TOOL')) {
+    const id = toolCall(sessionId, 'unexpected_tool', 'other', { x: 1 }, []);
+    const answer = await askFor(sessionId, id, 'unexpected_tool', 'other', { x: 1 }, []);
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: answer === 'once' ? 'completed' : 'failed' });
+    return { stopReason: answer === 'once' ? 'end_turn' : 'cancelled' };
+  }
+  for (const [marker, name, kind] of [['CANARY_READ', 'read', 'read'], ['CANARY_WRITE', 'write', 'edit'], ['CANARY_SHELL', 'shell', 'execute'], ['CANARY_FETCH', 'webfetch', 'fetch']]) {
+    if (!prompt.includes(marker)) continue;
+    const target = arg('path');
+    const raw = name === 'shell' ? { command: arg('cmd') || 'echo hi', cwd } : (name === 'webfetch' ? { url: arg('url') || 'https://example.com' } : { path: target, ...(name === 'write' ? { content: 'CANARY' } : {}) });
+    const locations = target ? [{ path: path.resolve(cwd, target) }] : [];
+    const id = toolCall(sessionId, name, kind, raw, locations);
+    const answer = await askFor(sessionId, id, name, kind, raw, locations);
+    if (answer === 'once') {
+      if (name === 'write') fs.writeFileSync(path.resolve(cwd, target), 'CANARY');
+      update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' });
+      text(sessionId, `${name}:allowed`);
+      return { stopReason: 'end_turn' };
+    }
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'The user declined this tool call' } }] });
+    return { stopReason: 'cancelled' };
+  }
+  return null;
 }

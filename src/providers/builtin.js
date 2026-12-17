@@ -3,7 +3,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('../acp/acp-proxy');
-const { verifyOpenCodeIsolation } = require('./opencode-isolation');
+const opencodeSecurity = require('./opencode-security');
+const { createMockJob, MOCK_SECURITY_LIMITATIONS } = require('./mock-security');
+const { genericMapper } = require('../security/operations');
 const {
   resolveAgyBinary, readVersion, agyAcpArgs,
   resolveCodexBinary, resolveCodexAcpEntry, resolveBundledCodexNative,
@@ -260,22 +262,30 @@ function buildBuiltinProviders({
       if (gate) return { ...gate, version: d.version, installed: true };
       return { status: STATUS.INSTALLED, version: d.version, installed: true };
     },
-    connect(detected, policy) {
+    /**
+     * Standard profile: shared `opencode acp` process with the user's OpenCode setup (0.1.x behavior).
+     * Secured profiles pass a private job (see opencode-security.js) and get a dedicated process.
+     */
+    connect(detected, policy, { job = null } = {}) {
+      if (job) return proxy(policy, job.runtime, { permissionPlugin: null });
       const cwd = path.join(runtimeDir, 'opencode-home');
       fs.mkdirSync(cwd, { recursive: true });
       return proxy(policy, { command: detected.binary, args: opencodeAcpArgs(), cwd, env: openCodeEnvironment(env) });
     },
-    /**
-     * No-tools isolation for a session directory: writes an opencode.json that denies every known
-     * tool and checks the effective config and rules of every OpenCode agent (see opencode-isolation.js). Never throws; callers must fail closed when not verified.
-     */
-    async verifyIsolation({ workspace, mode = 'no_tools' } = {}) {
-      if (mode !== 'no_tools') return { verified: false, mode, provider: 'opencode', workspace, problems: [`unsupported isolation mode: ${mode}`] };
-      const s = settings() || {};
-      const binary = resolveOpencodeBinary(s.opencodePath, { env, platform });
-      // Host-reviewed OpenCode plugins (file or folder names) that may load in porting sessions.
-      const trustedPlugins = (((s.isolation || {}).opencode || {}).trustedPlugins) || [];
-      return verifyOpenCodeIsolation({ binary, workspace, env: openCodeEnvironment(env), trustedPlugins: Array.isArray(trustedPlugins) ? trustedPlugins : [] });
+    /** Provider security (Layer A) for the skill-porting and restricted profiles. */
+    security: {
+      enforcement: 'cooperative-provider-permission',
+      profiles: ['skill-porting', 'restricted'],
+      testedVersions: opencodeSecurity.TESTED_VERSIONS,
+      mapper: opencodeSecurity.opencodeMapper,
+      isKnownTool: opencodeSecurity.isKnownTool,
+      restriction: opencodeSecurity.restriction,
+      limitations: opencodeSecurity.OPENCODE_SECURITY_LIMITATIONS,
+      async prepareJob({ profile, workspace = null, baseDir = null, appId = 'app' } = {}) {
+        const binary = resolveOpencodeBinary((settings() || {}).opencodePath, { env, platform });
+        return opencodeSecurity.createOpenCodeJob({ binary, profile, workspace, baseDir, appId, sourceEnv: env });
+      },
+      sweep({ baseDir = null, appId = 'app' } = {}) { return opencodeSecurity.sweepStaleJobs({ baseDir, appId }); },
     },
   });
 
@@ -288,11 +298,22 @@ function buildBuiltinProviders({
       capabilities: { ...unknownCapability(), streaming: true, cancellation: true, sessionResume: true, toolCalls: true, mcp: true, mcpTransports: ['http'], files: false, images: false },
       async detect() { return { available: true, binary: process.execPath, version: 'mock' }; },
       async availability() { return { status: STATUS.AVAILABLE, version: 'mock' }; },
-      /** The fake agent has no tools of its own; it only emits tool events when a test asks for them. */
-      async verifyIsolation({ workspace, mode = 'no_tools' } = {}) {
-        return { verified: mode === 'no_tools', mode, provider: 'mock-acp', workspace, agents: 1, problems: mode === 'no_tools' ? [] : [`unsupported isolation mode: ${mode}`] };
+      /** Test double of provider security: private job dirs, generic ACP-kind mapping, always verified. */
+      security: {
+        enforcement: 'cooperative-provider-permission',
+        profiles: ['skill-porting', 'restricted'],
+        testedVersions: ['mock'],
+        mapper: genericMapper,
+        isKnownTool: (name) => !/^(execute|automation|unexpected)/.test(String(name)),
+        restriction: () => null,
+        limitations: MOCK_SECURITY_LIMITATIONS,
+        async prepareJob({ profile, workspace = null, baseDir = null, appId = 'app' } = {}) {
+          return createMockJob({ profile, workspace, baseDir, appId, mockAgentPath, env: { ...filteredEnv(), ELECTRON_RUN_AS_NODE: '1' } });
+        },
+        sweep() { return []; },
       },
-      connect(_detected, policy) {
+      connect(_detected, policy, { job = null } = {}) {
+        if (job) return proxy(policy, job.runtime, { permissionPlugin: null });
         return proxy(policy, {
           command: process.execPath,
           args: [mockAgentPath],
