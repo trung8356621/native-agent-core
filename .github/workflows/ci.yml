@@ -23,3 +23,7 @@ jobs:
       - run: node examples/custom-mcp/index.js
       - run: node examples/permission/index.js
       - run: node examples/electron-host/index.js
+      - run: node examples/skill-import/index.js
+      - run: node examples/skill-porting/index.js
+      - run: node examples/skill-updates/index.js
+      - run: node examples/custom-capabilities/index.js
