@@ -54,7 +54,7 @@ const { createAgent, createPermissionEngine, createJsonFileRuleStore } = require
 
 const engine = createPermissionEngine({
   appId: 'my-app',                 // required; rules are scoped by appId and userId
-  userId: 'user-42',               // default 'default'
+  userId: 'user-42',               // default 'default'; or () => currentUserId() (null = nobody signed in)
   profile: 'restricted',
   rules: [
     { effect: 'allow', operations: ['file.read', 'directory.list', 'search'], resources: ['/home/me/project/**'] },
@@ -105,6 +105,8 @@ Scopes:
 | `once` | nowhere | this request |
 | `session` | engine memory, keyed by session, operation and resource | later requests of the same session; cleared when the session closes |
 | `persistent` | the application's rule store | later sessions of the same `appId` and `userId` |
+
+When the signed-in user can change while the application runs, pass `userId` as a function. It is called on every decision: saved and session decisions follow the current user, and while it returns nothing, saved decisions are neither used nor created and `persistent` is not offered. A rule matches only its own application, user, operation and canonical resource.
 
 Persistent decisions are application rules. The engine never answers a provider with `allow_always`, and it never relies on a provider's own "Always allow" store. A profile that does not allow persistent rules (`skill-porting`) downgrades `persistent` to `session`.
 

@@ -23,4 +23,4 @@ Secured profiles are **cooperative enforcement**, not an OS sandbox, container o
 
 ## Tests
 
-Unit and integration tests use a local mock agent and never call a real provider. Real-provider canaries are run manually with free OpenCode models against disposable files only.
+Unit and integration tests use a local mock agent and never call a real provider. Real-provider canaries are run manually (free OpenCode models; Antigravity with the existing sign-in) against disposable files only, and each case gets a machine-checked PASS, FAIL, BLOCKED or INCONCLUSIVE verdict.

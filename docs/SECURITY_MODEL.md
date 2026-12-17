@@ -14,8 +14,8 @@ This page describes what the library enforces, how, and where the limits are. Re
 | Host callback | Never | Unknown requests only | ACP policy |
 | Persistent ("always") decisions | No | Yes, stored by the application | Provider-native |
 | Provider job | Private, verified, removed after use | Private, verified, removed after use | Shared runtime with the user's provider setup |
-| Provider login | Not used (free models only for OpenCode) | Not used (free models only for OpenCode) | User's login |
-| Verified providers | OpenCode 2.5.1 | OpenCode 2.5.1 | Any |
+| Provider login | OpenCode: not used (free models only). Antigravity: the existing sign-in, found by agy itself | Same as `skill-porting` | User's login |
+| Verified providers | OpenCode 2.5.1, Antigravity CLI 1.5.32 and 1.6.0 | OpenCode 2.5.1, Antigravity CLI 1.5.32 and 1.6.0 | Any |
 | OS isolation | No | No | No |
 
 `describeSecurity()`, `verifySecurity()`, `session.security` and `SecuredConnection.describeSecurity()` return this information in machine-readable form, including `osIsolation: false` and the list of limitations.
@@ -103,9 +103,33 @@ The user's real OpenCode configuration and database are never modified.
 
 Consequence: secured OpenCode sessions run **without the user's OpenCode login**. Only the free models that OpenCode offers without login are available. This is deliberate: copying an authentication store into a job would hand the provider credentials the host cannot scope.
 
+## Provider jobs (Antigravity)
+
+Each secured Antigravity session runs `agy acp` in its own job:
+
+| Control | How | Checked |
+|---|---|---|
+| Private configuration | `--gemini-dir <job>/gemini --app-data-dir native-agent --include-default-customizations=false --disable-telemetry`; private HOME, APPDATA, LOCALAPPDATA and TEMP; allowlisted environment without API keys | Mandatory files hashed before and after every turn |
+| Sign-in | agy finds the existing Google sign-in in the operating system credential store. The library never reads, copies or moves credentials | — |
+| Permission settings | `toolPermission: "strict"` (every tool action asks, including reads), `allowNonWorkspaceAccess: false`, `agentMode: ""`. `skill-porting` denies every resource type (`read_file`, `write_file`, `command`, `read_url`, `execute_url`, `download_url`, `mcp`); `restricted` denies `command`, `execute_url` and `download_url` | agy reports a refused call as `failed` with "Matches user-configured deny rule"; the adapter records that as a provider rejection |
+| Tool hook | A `PreToolUse` hook denies every tool the profile does not allow by name. This covers tools with no permission resource (`schedule`, `manage_task`, subagents, image generation). In `restricted` it forces a one-time prompt (`force_ask`) for `read_file`, `write_file`, `edit_file` and `call_mcp_tool` | Hook decisions are logged per tool call |
+| Execution witness | A `PostToolUse` hook records every tool that actually ran, with the ACP `toolCallId` | After each turn every recorded execution must match a host-approved call, otherwise `tool.unauthorized_execution` |
+| Plugins and MCP | Built-in plugins disabled in the job, empty MCP configuration | Enabled plugins or new project state (where agy keeps saved grants) fail the turn |
+| Project customization | `.agents` folders between the working directory and its repository root would add hooks, MCP servers or plugins | Verification fails if one exists |
+| Version | Only tested versions are accepted (1.5.32, 1.6.0) | `agy --version` before every job |
+| Cleanup | Job removed after success, failure, timeout and cancellation; stale jobs swept after 6 hours | `job.cleanup` events |
+
+agy offers only one-time Allow and Deny over ACP. Persistent decisions are stored by the application (`restricted` profile), never by agy. Hooks fail open when the hook process itself crashes, so the hook is a second layer and a witness; the deny rules and strict prompts are the primary control. Secured Antigravity sessions consume the subscription quota of the signed-in account; no paid API is used.
+
+agy updates itself in the background. After an update to a version that has not been tested, secured sessions fail verification and porting stops with `PORTING_AGENT_NOT_ISOLATED` until that version passes the canaries and is added to the tested list.
+
+The terminal sandbox of agy needs Windows 11 24H2 or later. On older Windows, shell commands are blocked only by the deny rules and the hook.
+
 ## Detection
 
 Each secured turn is monitored. The library correlates tool calls by their `toolCallId`; it does not use timing windows. In OpenCode an `in_progress` update arrives before the permission request, so `in_progress` alone is not treated as execution. `completed` (or tool output) is.
+
+Some providers refuse a tool by their own rules without sending a permission request (Antigravity deny rules and hooks). A provider descriptor can recognize such refusals (`providerRejected`) from the provider's own failure message; any other failure without a request stays `tool.ambiguous_state`. A provider job can also report the tools that actually ran (`inspectState().executed`); each must match a call the host allowed.
 
 | Event | Meaning | Effect |
 |---|---|---|
@@ -114,7 +138,7 @@ Each secured turn is monitored. The library correlates tool calls by their `tool
 | `tool.ambiguous_state` | A tool started without a request and never finished, or a rejected call never reached a terminal state | Result discarded |
 | `tool.unexpected` | A tool name the provider adapter does not know | Result discarded when it ran |
 | `workspace.unexpected_change` | Files changed in the working directory that no allowed request explains | Result discarded |
-| `state.unexpected_change` | New saved permissions, automations or jobs in the private provider state | Result discarded |
+| `state.unexpected_change` | New saved permissions, automations or jobs in the private provider state, or changed mandatory configuration | Result discarded |
 
 `NativeAgent` secured sessions check all six after every turn and throw `security_violation` with `err.security`. Skill porting maps that to `ISOLATION_BREACH` and stops the job.
 
@@ -127,7 +151,8 @@ Rejections use `reject_once`. If a request offers no `reject_once` option, the p
 | Provider | `skill-porting` / `restricted` | Notes |
 |---|---|---|
 | OpenCode | Verified for 2.5.1 | Reference adapter. Other versions fail verification until tested. |
-| Codex ACP, Antigravity | Unavailable | No verified permission gate. Use `standard`. |
+| Antigravity CLI (`agy`) | Verified for 1.5.32 and 1.6.0 | Settings deny rules + `strict` prompts + tool hook. 1.5.24 and older ignored permission rules over ACP and are refused. |
+| Codex ACP | Unavailable | No verified permission gate. Use `standard`. |
 | Mock ACP | Test double | Generic mapping, always verifies. For tests and examples only. |
 | Custom providers | Unavailable unless they supply a `security` descriptor | See `ProviderSecurity` in `src/index.d.ts`. |
 
