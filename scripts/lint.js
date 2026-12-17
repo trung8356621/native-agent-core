@@ -30,5 +30,14 @@ if (/require\(['"]electron['"]\)/.test(src)) {
   failed = true;
   process.stderr.write('generic core must not import electron\n');
 }
+// The Skill Engine treats upstream content as data: it must never spawn processes or import Electron.
+const skillsDir = path.join(root, 'src', 'skills');
+for (const name of fs.readdirSync(skillsDir)) {
+  const text = fs.readFileSync(path.join(skillsDir, name), 'utf8');
+  if (/require\(['"](node:)?(child_process|vm|worker_threads|electron)['"]\)|\beval\(|new Function\(/.test(text)) {
+    failed = true;
+    process.stderr.write(`src/skills/${name} must not execute code or import electron\n`);
+  }
+}
 if (failed) process.exit(1);
 console.log(`lint ok: ${files.length} files`);

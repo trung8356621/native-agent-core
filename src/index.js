@@ -18,6 +18,7 @@ const { runInteractiveAuth } = require('./runtime/interactive-auth');
 const { collectEmbeddedInputs, EMBEDDED_NOTE } = require('./acp/embedded-inputs');
 const { createSafeStorageCredentialStore } = require('./electron/safe-storage');
 const { EVENT_TYPES } = require('./session/events');
+const skills = require('./skills');
 
 module.exports = {
   createAgent,
@@ -47,4 +48,12 @@ module.exports = {
   collectEmbeddedInputs,
   EMBEDDED_NOTE,
   createSafeStorageCredentialStore,
+  // Skill Engine (0.2.0, optional)
+  skills,
+  createSkillManager: skills.createSkillManager,
+  createCapabilityRegistry: skills.createCapabilityRegistry,
+  createInMemorySkillStore: skills.createInMemorySkillStore,
+  createFileSystemSkillStore: skills.createFileSystemSkillStore,
+  createMockPortingAgent: skills.createMockPortingAgent,
+  SkillError: skills.SkillError,
 };

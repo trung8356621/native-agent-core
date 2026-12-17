@@ -2,6 +2,7 @@
 
 /**
  * Fake ACP v1 agent for library tests. Not a real model and not a network client.
+ * Porting prompts (PORT_REQUEST_JSON) get the deterministic mock port from src/skills/mock-agent.js.
  * Env: FAKE_HANG=1, FAKE_CRASH=1, FAKE_NO_HTTP=1, FAKE_DELAY_MS, FAKE_EXIT_ON_PROMPT=1
  */
 const readline = require('node:readline');
@@ -78,7 +79,12 @@ async function onRequest(msg) {
     session.cancelled = false;
     session.turns += 1;
     const text = (params.prompt || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-    if (/ask-tool/.test(text)) {
+    if (text.includes('PORT_REQUEST_JSON')) {
+      // Skill porting request: answer with the deterministic mock port (not a model).
+      const { mockPortOutput } = require('../../src/skills/mock-agent');
+      const out = JSON.stringify(mockPortOutput(text));
+      for (let i = 0; i < out.length; i += 4000) update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: out.slice(i, i + 4000) } });
+    } else if (/ask-tool/.test(text)) {
       const decision = await ask('session/request_permission', {
         sessionId: params.sessionId,
         toolCall: { toolCallId: 'demo-1', title: 'demo.echo', kind: 'other', rawInput: { tool: 'demo.echo' } },
