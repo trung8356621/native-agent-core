@@ -78,7 +78,7 @@ function buildSkillContext({ entries, task = '', budget = 4000, strictBudget = f
       doc.limitations.length ? `Limitations: ${doc.limitations.slice(0, 5).join(' | ')}` : '',
     ].filter(Boolean).join('\n') });
     for (const r of applied.decision_rules) {
-      parts.push({ ...base, tier: r.mandatory ? 0 : 2, kind: 'decision_rule', id: r.id, text: `- Rule${r.mandatory ? ' (mandatory)' : ''}: If ${r.condition} → ${r.action}` });
+      parts.push({ ...base, tier: r.mandatory ? 0 : 2, kind: 'decision_rule', id: r.id, text: `- Rule${r.mandatory ? ' (mandatory)' : ''}: ${/^(if|when|unless|whenever)\b/i.test(r.condition) ? r.condition : `If ${r.condition}`} → ${r.action}` });
     }
     for (const ins of applied.instructions) {
       parts.push({ ...base, tier: ins.mandatory ? 0 : 1, kind: 'instruction', id: ins.id, text: `- Step: ${ins.text}${ins.capability_ids && ins.capability_ids.length ? ` [capabilities: ${ins.capability_ids.join(', ')}]` : ''}` });

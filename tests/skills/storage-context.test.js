@@ -42,6 +42,17 @@ test('filesystem store writes atomically and survives an interrupted write', asy
   await assert.rejects(store.get('skills/alpha/broken'), (err) => err.code === 'STORAGE_ERROR');
 });
 
+test('re-importing an unchanged source is idempotent', async () => {
+  const storage = createFileSystemSkillStore({ root: tmp('nac-reimport-') });
+  const dir = copyFixture();
+  const first = createSkillManager({ appId: 'app-a', storage, now: () => new Date('2026-01-01T00:00:00Z') });
+  const a = await first.importLocal({ path: dir });
+  const second = createSkillManager({ appId: 'app-a', storage, now: () => new Date('2026-06-01T00:00:00Z') });
+  const b = await second.importLocal({ path: dir });
+  assert.equal(a.id, b.id);
+  assert.equal(b.importedAt, '2026-01-01T00:00:00.000Z', 'first immutable record is kept');
+});
+
 test('appId and namespace isolation on a shared store', async () => {
   const storage = createFileSystemSkillStore({ root: tmp('nac-shared-') });
   const a = createSkillManager({ appId: 'app-a', agent: createMockPortingAgent(), capabilities: HOST_CAPABILITIES, storage });

@@ -93,6 +93,10 @@ class SkillManager extends EventEmitter {
   }
 
   async saveSnapshot(snapshot) {
+    // The id is derived from the source, commit, scope and manifest hash: an existing record with
+    // the same id holds the same files, so re-importing is idempotent and keeps the first record.
+    const existing = await this.store.get(`snapshots/${snapshot.id}`);
+    if (existing) return describeSnapshot(existing);
     await this.store.put(`snapshots/${snapshot.id}`, snapshot, { ifAbsent: true });
     return describeSnapshot(snapshot);
   }
