@@ -159,6 +159,9 @@ test('secured connection: resuming a provider session and interactive login are 
   const ctx = setup();
   await withSession(ctx, async () => {
     await assert.rejects(ctx.conn.openSession({ sessionId: 'x' }), (e) => e.kind === 'unsupported');
+    const created = await ctx.conn.newSession({ cwd: ctx.ws, mcpServers: [] });
+    const sid = typeof created === 'string' ? created : created.sessionId;
+    assert.deepEqual(await ctx.conn.openSession({ sessionId: sid }), { sessionId: sid }, 'own session re-opens');
     await assert.rejects(ctx.conn.authenticate('any'), (e) => e.kind === 'unsupported');
   });
 });
@@ -198,6 +201,23 @@ test('secured connection: MCP tools of a session server follow application rules
     assert.equal(shown.length, 1);
     assert.equal(shown[0].permission.operation, 'mcp');
     assert.deepEqual(shown[0].permission.resources, [{ type: 'mcp', value: 'seo-ops/seo_site_delete' }]);
+  } finally {
+    ctx.conn.stop();
+    await new Promise((r) => setTimeout(r, 500));
+  }
+});
+
+test('secured connection: session directories must stay inside the verified workspace without provider config', async () => {
+  const ctx = setup();
+  ctx.conn.security = { ...ctx.conn.security, projectConfigIn: (dir) => (fs.existsSync(path.join(dir, 'opencode.json')) ? ['opencode.json'] : []) };
+  try {
+    await ctx.conn.start();
+    const sub = path.join(ctx.ws, 'site-1', 'lang');
+    fs.mkdirSync(sub, { recursive: true });
+    await ctx.conn.newSession({ cwd: sub, mcpServers: [] });
+    await assert.rejects(ctx.conn.newSession({ cwd: ctx.root, mcpServers: [] }), (e) => e.kind === 'security_blocked');
+    fs.writeFileSync(path.join(ctx.ws, 'site-1', 'opencode.json'), '{}');
+    await assert.rejects(ctx.conn.newSession({ cwd: sub, mcpServers: [] }), (e) => e.kind === 'security_blocked');
   } finally {
     ctx.conn.stop();
     await new Promise((r) => setTimeout(r, 500));

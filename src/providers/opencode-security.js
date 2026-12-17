@@ -421,11 +421,22 @@ function opencodeProviderSecurity({ resolveBinary, sourceEnv = process.env } = {
       return createOpenCodeJob({ binary: resolveBinary(), profile, workspace, baseDir, appId, sourceEnv });
     },
     sweep({ baseDir = null, appId = 'app' } = {}) { return sweepStaleJobs({ baseDir, appId }); },
+    projectConfigIn,
   };
+}
+
+/** OpenCode project configuration found directly in `dir` (it would change permissions or load plugins). */
+function projectConfigIn(dir) {
+  const found = [];
+  for (const name of ['opencode.json', 'opencode.jsonc', '.opencode']) {
+    try { if (fs.existsSync(path.join(dir, name))) found.push(name); } catch { found.push(name); }
+  }
+  return found;
 }
 
 module.exports = {
   opencodeProviderSecurity,
+  projectConfigIn,
   TESTED_VERSIONS, MANDATORY_CONFIG, MANDATORY_PERMISSION, MUST_DENY_PROBES, MUST_ASK_PROBES, PROBE_RESOURCES, KNOWN_TOOLS,
   ENV_ALLOWLIST, TOOL_OPERATIONS, OPENCODE_SECURITY_LIMITATIONS,
   opencodeMapper, isDeniedTool, isKnownTool, restriction, effectiveDecision, evaluateAgents, evaluateConfigSources,

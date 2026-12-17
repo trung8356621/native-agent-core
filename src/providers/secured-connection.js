@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { normalizeRequest, OPERATIONS } = require('../security/operations');
 const { ToolMonitor } = require('../security/tool-monitor');
@@ -156,6 +157,7 @@ class SecuredConnection extends EventEmitter {
   async newSession(options = {}) {
     const inner = this.requireInner();
     const cwd = options.cwd || this.job.cwd;
+    this.checkSessionDirectory(cwd);
     const created = await inner.newSession({ ...options, cwd });
     const sessionId = typeof created === 'string' ? created : created && created.sessionId;
     const names = (Array.isArray(options.mcpServers) ? options.mcpServers : []).map((m) => m && m.name).filter(Boolean);
@@ -163,9 +165,40 @@ class SecuredConnection extends EventEmitter {
     return created;
   }
 
-  /** Resuming a provider session is refused: earlier turns ran outside this job and its checks. */
-  async openSession() {
-    throw tagged('unsupported', 'Secured connections start a new provider session instead of resuming one.');
+  /**
+   * The job was verified in its own working directory. A session directory must be that directory or
+   * inside it, and the directories in between must not hold provider project configuration.
+   */
+  checkSessionDirectory(cwd) {
+    const base = this.job.cwd;
+    let real = path.resolve(cwd);
+    try { real = fs.realpathSync.native(real); } catch { /* not created yet */ }
+    let root = base;
+    try { root = fs.realpathSync.native(base); } catch { /* keep */ }
+    const rel = path.relative(root, real);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw tagged('security_blocked', 'The session directory is outside the verified workspace of this secured connection.');
+    }
+    if (typeof this.security.projectConfigIn !== 'function') return;
+    for (let dir = real; ; dir = path.dirname(dir)) {
+      if (dir === root) break;
+      const found = this.security.projectConfigIn(dir);
+      if (found.length) {
+        this.publish(null, 'security.verification_failed', { problems: [`provider project configuration in the session directory: ${found.join(', ')}`] });
+        throw tagged('security_blocked', `Provider project configuration found in the session directory (${found.join(', ')}).`);
+      }
+      if (path.dirname(dir) === dir) break;
+    }
+  }
+
+  /**
+   * Re-opens a session created by this connection (same verified job): the provider process still holds it.
+   * Any other session is refused: its earlier turns ran outside this job and its checks.
+   */
+  async openSession(options = {}) {
+    const sessionId = options && options.sessionId;
+    if (sessionId && this.sessions.has(sessionId) && this.running) return { sessionId };
+    throw tagged('unsupported', 'Secured connections start a new provider session instead of resuming one from elsewhere.');
   }
 
   track(sessionId, cwd, mcpServers = []) {
