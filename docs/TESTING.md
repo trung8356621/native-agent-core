@@ -5,14 +5,16 @@ npm test
 npm run lint
 ```
 
-Fake ACP: `tests/fixtures/fake-acp-agent.js`.
+`npm test` runs `tests/*.test.js`, `tests/skills/*.test.js` and `tests/security/*.test.js`. Tests never call a real provider or a production API.
 
-Không E2E provider thật. Không production API.
+- Fake ACP agent: `tests/fixtures/fake-acp-agent.js` (a copy ships as `examples/shared/fake-acp-agent.js`). Prompts with `CANARY_READ`, `CANARY_WRITE`, `CANARY_SHELL`, `CANARY_FETCH`, `CANARY_MCP` and the other `CANARY_*` markers script OpenCode-shaped tool lifecycles (`tool_call` pending → `in_progress` → `session/request_permission` → `completed` or `failed`), including misbehaving providers that run a tool after rejection or without asking.
+- Security: `tests/security/paths.test.js` (canonicalization), `engine.test.js` (layers, scopes, exclusions, callbacks), `opencode-security.test.js` (job, config, probes, environment; no OpenCode process), `agent-profiles.test.js` and `secured-connection.test.js` (secured sessions through the ACP proxy with the mock provider).
+- Skill Engine: GitHub is simulated with a fake `fetch` (`tests/skills/helpers.js`) over a synthetic repository in `tests/skills/fixtures/repo`. Porting uses the deterministic mock agent and the fake ACP agent (`PORT_REQUEST_JSON`).
 
-Desktop regression chạy riêng trong `desktop-agent` bằng `npm test`. Không `npm start`.
+Run one area: `node --test tests/security/*.test.js`.
 
-## Skill Engine
+## Real-provider canaries
 
-`npm test` chạy cả `tests/skills/*.test.js`. GitHub được giả lập bằng fake `fetch` (`tests/skills/helpers.js`), fixture repo tổng hợp trong `tests/skills/fixtures/repo`. Porting dùng mock agent cố định và fake ACP agent (`PORT_REQUEST_JSON`). Test không gọi mạng thật và không gọi provider thật.
+Real OpenCode checks are run manually, outside the test suite, through the library's public API, with free models only, against disposable files in a lab directory. They record each tool call, the permission decision, filesystem changes, the private state database, leftover processes and the stamp of the user's real OpenCode configuration (which must not change). Never point them at personal files or real secrets.
 
-Chạy riêng: `node --test tests/skills/*.test.js`. Examples: `node examples/skill-import/index.js` (thêm `owner/repo` để đọc GitHub thật, chỉ đọc).
+Consumer regressions (for example a desktop application) run in their own repositories.

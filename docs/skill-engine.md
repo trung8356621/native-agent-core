@@ -61,15 +61,16 @@ const skills = createSkillManager({
 
 ### Porting isolation (fail closed)
 
-A porting turn sends untrusted skill text to a model, so the session must not be able to use tools. ACP permission callbacks are not enough: some providers run built-in tools (file edits, shell) without asking. For a `createAgent()` runtime the porting adapter therefore:
+A porting turn sends untrusted skill text to a model, so the session must not be able to use tools. ACP permission callbacks alone are not enough: some providers run built-in tools without asking. For a `createAgent()` runtime the porting adapter therefore opens every attempt as a `skill-porting` session (see [SECURITY_MODEL.md](SECURITY_MODEL.md)):
 
-1. refuses a runtime that has MCP servers or a policy that allows tools;
-2. calls `agent.verifyIsolation({ providerId, mode: 'no_tools' })` before every turn and refuses the turn (`PORTING_AGENT_NOT_ISOLATED`) unless the provider proves that its sessions have no usable tools. Providers without `verifyIsolation()` are refused;
-3. aborts the turn and discards the output (`ISOLATION_BREACH`) if any tool call reaches `in_progress` or `completed`. Tool attempts the provider denies are counted in `isolation.denied_tool_attempts`.
+1. the provider runs in a private, verified job (OpenCode: mandatory ask-gate config, private HOME and state, tested version). A provider without verified `skill-porting` security, a runtime with MCP servers, or a failed verification is refused with `PORTING_AGENT_NOT_ISOLATED`;
+2. every tool request is rejected with `reject_once`. OpenCode then ends the turn as cancelled; the attempt fails with `PROVIDER_CANCELLED` and is retried with a repair note ("you have no tools") within `maxAttempts`;
+3. the turn is discarded with `ISOLATION_BREACH` if a tool completes after rejection or without a request, if a tool starts without a request and never finishes, if files change in the job workspace, or if the provider's private state gains saved permissions, automations or jobs. Rejected attempts are counted in `isolation.denied_tool_attempts`;
+4. the job is removed after every attempt.
 
-After `PORTING_AGENT_NOT_ISOLATED` or `ISOLATION_BREACH`, the remaining skills of the job are not sent to the provider.
+After `PORTING_AGENT_NOT_ISOLATED`, `ISOLATION_BREACH` or `RATE_LIMITED`, the remaining skills of the job are not sent to the provider; the checkpoint lets `resumePort()` continue later.
 
-OpenCode (2.5.1) is the only built-in ACP provider with `verifyIsolation()`. It writes an `opencode.json` that denies every known tool action into the session workspace, then checks `opencode --standalone debug config` and `debug agents` from that directory. It fails closed on an untested OpenCode version, MCP servers, plugins or custom tools/agents in the effective config, or any action that does not resolve to `deny`. Plugins the host has reviewed can be listed in `settings.isolation.opencode.trustedPlugins`. Known limit: OpenCode's free model gateway refuses requests when the Code Mode `execute` tool is denied, so free OpenCode models cannot be used for porting in this mode.
+OpenCode 2.5.1 is the only built-in provider with verified `skill-porting` security. Jobs run without the user's OpenCode login, so only the free models OpenCode offers without login are used. Enforcement is cooperative, not an OS sandbox.
 
 ## Import
 

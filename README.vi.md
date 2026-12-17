@@ -27,6 +27,17 @@ Runtime (0.1.x):
 - MCP server do consumer cung cấp, permission mặc định deny, cách ly theo `appId`
 - Provider ACP giả để demo và test, không cần API key
 
+Bảo mật (0.2.0):
+
+- Execution profile: `skill-porting` (không có tool nào), `restricted` (host quyết định từng yêu cầu tool), `standard` (hành vi 0.1.x)
+- Session bảo mật chạy provider trong job riêng đã xác minh (OpenCode 2.5.1: config ask-gate bắt buộc, HOME và state riêng, pin phiên bản, dọn dẹp)
+- Permission engine theo thao tác và tài nguyên: giới hạn provider → profile → loại trừ bắt buộc → rule cho phép → callback của host; quyết định 1 lần/phiên/lâu dài do ứng dụng lưu
+- Chuẩn hóa đường dẫn trên Windows (traversal, symlink, junction, UNC, device path, ADS); file nhạy cảm (.env, key, kho credential) không thể mở bằng allowlist
+- Theo dõi tool theo call id, kiểm tra workspace và state của provider, sự kiện bảo mật có che secret
+- `SecuredConnection` cho chat dài hạn trong ứng dụng; mô tả bảo mật dạng máy đọc được (`osIsolation: false`)
+
+Đây là kiểm soát **hợp tác** (provider phải hỏi trước khi dùng tool), không phải sandbox hệ điều hành. Job OpenCode bảo mật không dùng phiên đăng nhập OpenCode của bạn, nên chỉ có model miễn phí không cần đăng nhập. Chi tiết: [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md), [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+
 Skill Engine (0.2.0, tùy chọn):
 
 - Import từ GitHub public (pin theo commit) hoặc thư mục local, có hash, nhận diện license, giới hạn chặt
@@ -98,6 +109,7 @@ Không có Agent thì item trả về `provider_required`, thư viện không gi
 - Đường dẫn được chuẩn hóa; path traversal, symlink, submodule bị bỏ qua; redirect chỉ trong host GitHub; giới hạn kích thước, số file, thời gian.
 - Header xác thực lấy từ adapter của host và không được lưu; secret bị che trong prompt, lỗi và context.
 - Prompt porting không chứa dữ liệu host, chỉ mô tả capability.
+- Porting chạy trong profile `skill-porting`: mọi yêu cầu tool bị từ chối; tool vẫn chạy, file thay đổi bất thường hoặc state provider thay đổi → hủy kết quả (`ISOLATION_BREACH`).
 - Kết quả Agent được kiểm tra: capability lạ, nâng quyền, trường phạm vi, chỉ thị injection và secret đều bị từ chối.
 - Kích hoạt phải rõ ràng và được kiểm tra lại; license không xác định cần xác nhận.
 
@@ -105,13 +117,13 @@ Chi tiết: [docs/skill-security.md](docs/skill-security.md).
 
 ## Provider
 
-| Provider | Trạng thái | Ghi chú |
-|---|---|---|
-| `opencode` | Implemented, security opt-in | Mặc định model miễn phí, không tự chuyển sang trả phí |
-| `openai-codex` | Implemented, security opt-in | Chỉ ChatGPT login, không dùng API key |
-| `google-antigravity` | Implemented, security opt-in | Kiểm tra decoy trên Windows 10 chưa đạt |
-| `anthropic-claude-code` | Policy blocked | Không khởi động |
-| `mock-acp` | Test và demo | Không phải model thật |
+| Provider | Trạng thái | Profile bảo mật | Ghi chú |
+|---|---|---|---|
+| `opencode` | Implemented, security opt-in | Đã xác minh (2.5.1) | Mặc định model miễn phí, không tự chuyển sang trả phí |
+| `openai-codex` | Implemented, security opt-in | Không hỗ trợ | Chỉ ChatGPT login, không dùng API key |
+| `google-antigravity` | Implemented, security opt-in | Không hỗ trợ | Kiểm tra decoy trên Windows 10 chưa đạt |
+| `anthropic-claude-code` | Policy blocked | Không hỗ trợ | Không khởi động |
+| `mock-acp` | Test và demo | Test double | Không phải model thật |
 
 Dự án này không phải đối tác chính thức của các nhà cung cấp AI, cũng không liên kết với tác giả các Skill bạn import.
 
@@ -121,10 +133,11 @@ Dự án này không phải đối tác chính thức của các nhà cung cấp
 - Chất lượng port bằng AI mới chỉ được chạy với mock cố định. Hãy duyệt bản port thật trước khi kích hoạt.
 - Phát hiện yêu cầu runtime và injection là heuristic; bảo đảm cấu trúc đến từ registry capability và permission policy.
 - Nguồn remote hiện chỉ có GitHub. Filesystem store nguyên tử theo từng bản ghi nhưng không khóa giữa nhiều process.
+- Profile bảo mật là kiểm soát hợp tác, không cách ly mạng. Chỉ OpenCode 2.5.1 được xác minh; kiểm thử bảo mật hiện mới trên Windows 10, Node.js 22.
 
 ## Tài liệu
 
-[Skill Engine](docs/skill-engine.md) · [Schema](docs/skill-schema.md) · [Bảo mật](docs/skill-security.md) · [Phiên bản](docs/skill-versioning.md) · [Nâng cấp lên 0.2.0](docs/skill-migration.md) · [Kiến trúc](docs/ARCHITECTURE.md) · [Public API](docs/PUBLIC_API.md). Bản tiếng Anh là README chính: [README.md](README.md).
+[Mô hình bảo mật](docs/SECURITY_MODEL.md) · [Permission](docs/PERMISSIONS.md) · [Nâng cấp từ 0.1.x](docs/MIGRATION_0.2.md) · [Skill Engine](docs/skill-engine.md) · [Schema](docs/skill-schema.md) · [Bảo mật](docs/skill-security.md) · [Phiên bản](docs/skill-versioning.md) · [Nâng cấp lên 0.2.0](docs/skill-migration.md) · [Kiến trúc](docs/ARCHITECTURE.md) · [Public API](docs/PUBLIC_API.md). Bản tiếng Anh là README chính: [README.md](README.md).
 
 ## Giấy phép
 

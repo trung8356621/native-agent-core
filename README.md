@@ -2,7 +2,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-**A reusable Node.js runtime for native AI agents.** Connect provider CLIs, run sessions, register MCP tools with default-deny permissions, and now:
+**A reusable Node.js runtime for native AI agents.** Connect provider CLIs, run sessions, register MCP tools, decide every tool request with a permission engine, and now:
 
 > **Import community AI skills, adapt them to your application's capabilities, and manage versions without coupling your application to one provider.**
 
@@ -31,6 +31,15 @@ Runtime (0.1.x):
 - Consumer-supplied MCP servers, default-deny permission policy, isolation per `appId`
 - Mock ACP provider for demos and tests, no API key
 
+Security (0.2.0):
+
+- Execution profiles: `skill-porting` (no tools at all), `restricted` (host decides every tool request), `standard` (0.1.x behavior)
+- Secured sessions run the provider in a private, verified job (OpenCode 2.5.1: mandatory ask gate, private HOME and state, version pin, cleanup)
+- Permission engine on operations and resources: provider restriction → profile → mandatory exclusions → allow rules → host callback; once/session/persistent decisions owned by the application
+- Windows-aware path canonicalization (traversal, symlinks, junctions, UNC, device paths, ADS) and sensitive-file exclusions that allowlists cannot override
+- Tool-call monitoring by call id, workspace and provider-state checks, structured security events with secret redaction
+- `SecuredConnection` for long-lived application chats; machine-readable security descriptions (`osIsolation: false`)
+
 Skill Engine (0.2.0, optional):
 
 - Import from public GitHub repositories (pinned to a commit) or local folders, with hashes, license detection and strict limits
@@ -54,7 +63,8 @@ flowchart LR
   subgraph Core["Native Agent Core"]
     API[createAgent] --> Session[Sessions and events]
     API --> MCP[MCP registry]
-    API --> Policy[Default-deny policy]
+    API --> Policy[Permission engine and profiles]
+    API --> Jobs[Private provider jobs]
     API --> Providers[Provider adapters]
     SM[createSkillManager] --> Import[Importer]
     SM --> Discover[Discovery]
@@ -62,7 +72,7 @@ flowchart LR
     SM --> Validate[Validator]
     SM --> Versions[Versions and updates]
     SM --> Context[Context builder]
-    Port -->|uses| API
+    Port -->|skill-porting profile| API
   end
   GH[GitHub or local skill folder] --> Import
   Caps --> SM
@@ -121,6 +131,34 @@ await session.close();
 await agent.shutdown();
 ```
 
+## Execution profiles and permissions
+
+```js
+const { createAgent, createPermissionEngine } = require('@trung8356621/native-agent-core');
+
+const engine = createPermissionEngine({
+  appId: 'my-app',
+  profile: 'restricted',
+  rules: [{ effect: 'allow', operations: ['file.read', 'directory.list', 'search'], resources: ['/home/me/project/**'] }],
+  onRequest: async (request) => askTheUser(request), // → { decision: 'allow' | 'deny', scope: 'once' | 'session' | 'persistent' }
+});
+
+const agent = createAgent({ appId: 'my-app', provider: 'opencode', workspace: '/home/me/project', permissions: engine });
+const session = await agent.createSession({ profile: 'restricted' }); // private, verified OpenCode job
+console.log(session.security); // { profile, providerVersion, enforcement, verification, osIsolation: false, limitations, ... }
+const result = await session.run({ prompt: 'Summarize notes.md' }); // result.security.trusted
+```
+
+| | `skill-porting` | `restricted` | `standard` |
+|---|---|---|---|
+| Tools | none | per request, engine + host | provider rules + legacy policy |
+| Shell | rejected | rejected | provider decides |
+| `.env`, keys, credential stores | rejected | rejected | provider decides |
+| Provider | private verified job | private verified job | shared runtime, user's setup |
+| Verified providers | OpenCode 2.5.1 | OpenCode 2.5.1 | all |
+
+Enforcement is **cooperative**: the provider is configured so it must ask before every tool, the library answers each request and checks afterwards that nothing ran without permission. It is not an OS sandbox. Secured OpenCode jobs do not use your OpenCode login, so only the free models OpenCode offers without login are available. Read [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) and [docs/PERMISSIONS.md](docs/PERMISSIONS.md). Run `node examples/restricted-session/index.js` for a mock walkthrough.
+
 ## Skills
 
 ### Import a GitHub skill
@@ -149,7 +187,7 @@ Nothing is cloned or executed. Scripts are listed but not downloaded. See `examp
 ### Port a skill
 
 ```js
-const agent = createAgent({ appId: 'my-app', provider: 'opencode', permissionPolicy: { allowedTools: [], autoAllowTools: false } });
+const agent = createAgent({ appId: 'my-app', provider: 'opencode' }); // porting opens skill-porting sessions
 const skills = createSkillManager({ appId: 'my-app', agent, capabilities, storage, hostGuidance: 'Steps must work in a desktop assistant.' });
 
 const preview = await skills.port({ source, skillIds: ['selected-skill'] });
@@ -158,7 +196,7 @@ for (const item of preview.items) {
 }
 ```
 
-The porting agent gets library rules, your guidance, capability descriptors and fenced upstream text, and must answer with JSON. The library verifies mappings against your registry, validates the result and stores a candidate. Without an agent, items come back as `provider_required`; nothing is faked. See `examples/skill-porting`.
+Each attempt runs in a `skill-porting` session: a private, verified provider job in which every tool request is rejected. The porting agent gets library rules, your guidance, capability descriptors and fenced upstream text, and must answer with JSON. The library verifies mappings against your registry, validates the result and stores a candidate. Without an agent, items come back as `provider_required`; nothing is faked. See `examples/skill-porting`.
 
 ### Activate and use it
 
@@ -219,6 +257,7 @@ A skill is fully compatible only when every required need is `compatible`.
 - Paths are normalized; traversal, symlinks and submodules are skipped; redirects stay on GitHub hosts; size, count and time limits apply.
 - Auth headers come from a host adapter and are never stored; secrets are redacted from prompts, errors and context.
 - The porting prompt contains no host data, only capability descriptors.
+- Porting runs in the `skill-porting` profile: no tool can run; a tool that runs anyway, an unexpected file change or a provider state change discards the turn (`ISOLATION_BREACH`).
 - Agent output is validated: unknown capabilities, privilege escalation, scope fields, injected directives and secrets are rejected.
 - Activation is explicit and re-validated; unknown licenses need acknowledgement.
 
@@ -244,32 +283,34 @@ Details: [docs/skill-security.md](docs/skill-security.md).
 | Electron main process | Supported, no Electron import |
 | Consumers that do not use skills | Unchanged behavior (0.1.1 API kept) |
 | Porting with the mock provider | Tested |
-| Porting with real providers (OpenCode, Codex, Antigravity) | Runs through `createAgent()`; port quality not evaluated yet |
+| Porting with real providers | OpenCode 2.5.1 (free models, `skill-porting` profile); Codex and Antigravity are refused (no verified permission gate) |
 | Real-world discovery of `AgriciDaniel/claude-seo` | Tested read-only (38 skills, 24 agent definitions, MIT) |
 | Browsers, Deno, Bun | Not supported |
 
 ## Provider capability matrix
 
-| Provider | Status | Runtime | MCP | Notes |
-|---|---|---|---|---|
-| `opencode` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Free models by default. No paid fallback |
-| `openai-codex` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | ChatGPT login only. API keys are not used |
-| `google-antigravity` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Windows 10 decoy check did not pass |
-| `anthropic-claude-code` | Policy blocked | Not started | No | Discovery only |
-| `mock-acp` | Test and demo | Fake ACP | HTTP | Not a real model |
+| Provider | Status | Runtime | MCP | Secured profiles | Notes |
+|---|---|---|---|---|---|
+| `opencode` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Verified (2.5.1) | Free models by default. No paid fallback |
+| `openai-codex` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Unavailable | ChatGPT login only. API keys are not used |
+| `google-antigravity` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Unavailable | Windows 10 decoy check did not pass |
+| `anthropic-claude-code` | Policy blocked | Not started | No | Unavailable | Discovery only |
+| `mock-acp` | Test and demo | Fake ACP | HTTP | Test double | Not a real model |
 
 Unknown capabilities stay `unknown`. This project is not affiliated with, endorsed by, or an official partner of OpenAI, Google, Anthropic, OpenCode or other vendors, nor of the authors of skills you import.
 
 ## Node.js, Electron, MCP and permissions
 
-`createAgent()` runs in plain Node.js. The host can pass `safeStorage` from the Electron main process through `createSafeStorageCredentialStore`. MCP transport is HTTP by default; stdio stays off unless the host enables it. Tools outside the allowlist, shell, write, delete, move and fetch are denied. See [Electron integration](docs/ELECTRON_INTEGRATION.md), [MCP](docs/MCP_INTEGRATION.md) and [Permissions](docs/PERMISSION_POLICY.md).
+`createAgent()` runs in plain Node.js. The host can pass `safeStorage` from the Electron main process through `createSafeStorageCredentialStore`. MCP transport is HTTP by default; stdio stays off unless the host enables it. In the `standard` profile, tools outside the allowlist, shell, write, delete, move and fetch are denied when the provider asks. For a desktop chat that stays open, `createSecuredConnection()` replaces an `AcpProxyConnection` and turns unknown requests into `approval.required` events with the operation, resources and the scopes the user may choose. See [Electron integration](docs/ELECTRON_INTEGRATION.md), [MCP](docs/MCP_INTEGRATION.md), [Permissions](docs/PERMISSIONS.md) and [Security model](docs/SECURITY_MODEL.md).
 
 ## Examples
 
 | Example | Shows |
 |---|---|
 | `examples/node-basic`, `streaming`, `cancel` | Agent runtime with the mock provider |
-| `examples/custom-mcp`, `permission`, `custom-provider`, `electron-host` | MCP, permissions, providers, Electron credentials |
+| `examples/custom-mcp`, `permission`, `custom-provider`, `electron-host` | MCP, legacy policy and permission engine, providers, Electron credentials |
+| `examples/restricted-session` | Restricted profile, allow rules, mandatory exclusions, custom host callback |
+| `examples/secured-connection` | Long-lived secured connection with an approval dialog and session-scoped grants |
 | `examples/skill-import` | Import (bundled samples, or `owner/repo` from GitHub) and discovery |
 | `examples/skill-porting` | Port with `createAgent()`, preview, activate, context |
 | `examples/skill-updates` | Update detection, update port, customizations, rollback |
@@ -283,13 +324,17 @@ Unknown capabilities stay `unknown`. This project is not affiliated with, endors
 - GitHub is the only remote source; trees larger than one GitHub listing need a narrower path.
 - One process per store: the filesystem store is atomic per record but has no cross-process lock.
 - Claude Code remains policy-blocked; stdio MCP is off by default.
-- Skill porting needs a provider that can prove a no-tools session. With OpenCode 2.5.1 free models this is not possible yet (see [Skill Engine](docs/skill-engine.md#porting-isolation-fail-closed)).
+- Secured profiles are cooperative enforcement, not an OS sandbox, and there is no network isolation. A provider that runs a tool without asking is detected after the fact where possible, not prevented.
+- Only OpenCode 2.5.1 is verified for `skill-porting` and `restricted`. Other OpenCode versions fail verification until tested; other providers are unavailable in secured profiles.
+- Secured OpenCode jobs run without the user's OpenCode login: only free models that need no login. Free models may retain prompts; do not send confidential data.
+- Security testing so far is on Windows 10 with Node.js 22.
 
 ## Documentation
 
+- [Security model](docs/SECURITY_MODEL.md) · [Permissions](docs/PERMISSIONS.md) · [Migrating to 0.2.0](docs/MIGRATION_0.2.md)
 - [Skill Engine](docs/skill-engine.md) · [Native Skill schema](docs/skill-schema.md) · [Skill security](docs/skill-security.md) · [Versioning and updates](docs/skill-versioning.md) · [Adopting 0.2.0](docs/skill-migration.md) · [Migrating from the removed Responses API provider](docs/MIGRATION_RESPONSES_PROVIDER.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Public API](docs/PUBLIC_API.md) · [Providers](docs/PROVIDERS.md) · [Session lifecycle](docs/SESSION_LIFECYCLE.md)
-- [MCP](docs/MCP_INTEGRATION.md) · [Permissions](docs/PERMISSION_POLICY.md) · [Storage and credentials](docs/STORAGE_AND_CREDENTIALS.md)
+- [MCP](docs/MCP_INTEGRATION.md) · [Legacy permission policy](docs/PERMISSION_POLICY.md) · [Storage and credentials](docs/STORAGE_AND_CREDENTIALS.md)
 - [Mock terminal demo](docs/DEMO.md) · [Testing](docs/TESTING.md) · [Vietnamese README](README.vi.md)
 
 ## Contributing
