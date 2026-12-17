@@ -19,6 +19,8 @@ const { createSafeStorageCredentialStore } = require('./electron/safe-storage');
 const { EVENT_TYPES } = require('./session/events');
 const skills = require('./skills');
 const security = require('./security');
+const { SecuredConnection, createSecuredConnection } = require('./providers/secured-connection');
+const { opencodeProviderSecurity } = require('./providers/opencode-security');
 
 module.exports = {
   createAgent,
@@ -56,6 +58,9 @@ module.exports = {
   PROFILES: security.PROFILES,
   OPERATIONS: security.OPERATIONS,
   ToolMonitor: security.ToolMonitor,
+  SecuredConnection,
+  createSecuredConnection,
+  opencodeProviderSecurity,
   // Skill Engine (0.2.0, optional)
   skills,
   createSkillManager: skills.createSkillManager,

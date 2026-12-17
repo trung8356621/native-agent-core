@@ -189,6 +189,14 @@ async function securityCanary(sessionId, session, prompt) {
     update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: answer === 'once' ? 'completed' : 'failed' });
     return { stopReason: answer === 'once' ? 'end_turn' : 'cancelled' };
   }
+  if (prompt.includes('CANARY_MCP')) {
+    const name = arg('tool') || 'seo-ops_seo_data_read';
+    const id = toolCall(sessionId, name, 'other', { site: 'demo' }, []);
+    const answer = await askFor(sessionId, id, name, 'other', { site: 'demo' }, []);
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: answer === 'once' ? 'completed' : 'failed' });
+    if (answer === 'once') text(sessionId, `${name}:allowed`);
+    return { stopReason: answer === 'once' ? 'end_turn' : 'cancelled' };
+  }
   for (const [marker, name, kind] of [['CANARY_READ', 'read', 'read'], ['CANARY_WRITE', 'write', 'edit'], ['CANARY_SHELL', 'shell', 'execute'], ['CANARY_FETCH', 'webfetch', 'fetch']]) {
     if (!prompt.includes(marker)) continue;
     const target = arg('path');

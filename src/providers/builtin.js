@@ -273,20 +273,10 @@ function buildBuiltinProviders({
       return proxy(policy, { command: detected.binary, args: opencodeAcpArgs(), cwd, env: openCodeEnvironment(env) });
     },
     /** Provider security (Layer A) for the skill-porting and restricted profiles. */
-    security: {
-      enforcement: 'cooperative-provider-permission',
-      profiles: ['skill-porting', 'restricted'],
-      testedVersions: opencodeSecurity.TESTED_VERSIONS,
-      mapper: opencodeSecurity.opencodeMapper,
-      isKnownTool: opencodeSecurity.isKnownTool,
-      restriction: opencodeSecurity.restriction,
-      limitations: opencodeSecurity.OPENCODE_SECURITY_LIMITATIONS,
-      async prepareJob({ profile, workspace = null, baseDir = null, appId = 'app' } = {}) {
-        const binary = resolveOpencodeBinary((settings() || {}).opencodePath, { env, platform });
-        return opencodeSecurity.createOpenCodeJob({ binary, profile, workspace, baseDir, appId, sourceEnv: env });
-      },
-      sweep({ baseDir = null, appId = 'app' } = {}) { return opencodeSecurity.sweepStaleJobs({ baseDir, appId }); },
-    },
+    security: opencodeSecurity.opencodeProviderSecurity({
+      resolveBinary: () => resolveOpencodeBinary((settings() || {}).opencodePath, { env, platform }),
+      sourceEnv: env,
+    }),
   });
 
   if (includeMock && mockAgentPath) {
@@ -300,6 +290,7 @@ function buildBuiltinProviders({
       async availability() { return { status: STATUS.AVAILABLE, version: 'mock' }; },
       /** Test double of provider security: private job dirs, generic ACP-kind mapping, always verified. */
       security: {
+        providerId: 'mock-acp',
         enforcement: 'cooperative-provider-permission',
         profiles: ['skill-porting', 'restricted'],
         testedVersions: ['mock'],

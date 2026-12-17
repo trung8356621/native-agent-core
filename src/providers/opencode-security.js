@@ -399,7 +399,33 @@ const OPENCODE_SECURITY_LIMITATIONS = Object.freeze([
   'Provider inference traffic leaves the machine; there is no network isolation.',
 ]);
 
+/**
+ * Provider security descriptor (Layer A) for OpenCode, as used by NativeAgent secured sessions and
+ * SecuredConnection. Consumers with their own provider registry can attach it to their OpenCode entry.
+ * @param {object} options
+ * @param {() => string|null} options.resolveBinary returns the OpenCode binary path
+ * @param {object} [options.sourceEnv=process.env] environment the private job env is filtered from
+ */
+function opencodeProviderSecurity({ resolveBinary, sourceEnv = process.env } = {}) {
+  if (typeof resolveBinary !== 'function') throw new TypeError('resolveBinary is required');
+  return {
+    providerId: 'opencode',
+    enforcement: 'cooperative-provider-permission',
+    profiles: ['skill-porting', 'restricted'],
+    testedVersions: TESTED_VERSIONS,
+    mapper: opencodeMapper,
+    isKnownTool,
+    restriction,
+    limitations: OPENCODE_SECURITY_LIMITATIONS,
+    async prepareJob({ profile, workspace = null, baseDir = null, appId = 'app' } = {}) {
+      return createOpenCodeJob({ binary: resolveBinary(), profile, workspace, baseDir, appId, sourceEnv });
+    },
+    sweep({ baseDir = null, appId = 'app' } = {}) { return sweepStaleJobs({ baseDir, appId }); },
+  };
+}
+
 module.exports = {
+  opencodeProviderSecurity,
   TESTED_VERSIONS, MANDATORY_CONFIG, MANDATORY_PERMISSION, MUST_DENY_PROBES, MUST_ASK_PROBES, PROBE_RESOURCES, KNOWN_TOOLS,
   ENV_ALLOWLIST, TOOL_OPERATIONS, OPENCODE_SECURITY_LIMITATIONS,
   opencodeMapper, isDeniedTool, isKnownTool, restriction, effectiveDecision, evaluateAgents, evaluateConfigSources,

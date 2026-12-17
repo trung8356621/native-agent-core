@@ -61,7 +61,10 @@ class PermissionEngine extends EventEmitter {
     this.exclusions = options.exclusions && typeof options.exclusions === 'object' ? options.exclusions : {};
     this.store = options.store || createMemoryRuleStore();
     this.onRequest = typeof options.onRequest === 'function' ? options.onRequest : null;
-    this.interactive = options.interactive !== undefined ? options.interactive === true : !!this.onRequest;
+    // Explicit `interactive: false` always wins; otherwise the engine is interactive when a callback exists
+    // (its own onRequest, or a per-call ctx.onRequest supplied by a connection).
+    this.interactiveOption = options.interactive !== undefined ? options.interactive === true : null;
+    this.interactive = this.interactiveOption !== null ? this.interactiveOption : !!this.onRequest;
     this.timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_TIMEOUT_MS;
     this.sessionGrants = new Map();
     this.rules = (Array.isArray(options.rules) ? options.rules : []).map((r, i) => this.compileRule(r, i));
@@ -127,6 +130,7 @@ class PermissionEngine extends EventEmitter {
    * @param {boolean} [ctx.background]
    * @param {AbortSignal} [ctx.signal]
    * @param {(request) => string|null} [ctx.providerRestriction] Layer A check; returns a reason to reject
+   * @param {Function} [ctx.onRequest] host callback for this call when the engine has none of its own
    * @returns {Promise<{decision:'allow'|'reject', layer:string, reason:string, scope:string|null, protected:boolean}>}
    */
   async evaluate(request, ctx = {}) {
@@ -202,9 +206,11 @@ class PermissionEngine extends EventEmitter {
 
     // 5. Unknown.
     if (ctx.background) return reject(LAYERS.DEFAULT, 'unknown request in a background job');
-    if (!this.interactive || !this.profile.interactive) return reject(LAYERS.DEFAULT, 'unknown request in an unattended run');
-    if (!this.onRequest) return reject(LAYERS.DEFAULT, 'no permission callback is registered');
-    const answer = await this.ask(request, ctx);
+    const callback = this.onRequest || (typeof ctx.onRequest === 'function' ? ctx.onRequest : null);
+    const interactive = this.interactiveOption !== null ? this.interactiveOption : !!callback;
+    if (!interactive || !this.profile.interactive) return reject(LAYERS.DEFAULT, 'unknown request in an unattended run');
+    if (!callback) return reject(LAYERS.DEFAULT, 'no permission callback is registered');
+    const answer = await this.ask(request, ctx, callback);
     if (!answer) return reject(LAYERS.HOST, 'the permission callback failed, timed out or was cancelled');
     if (answer.decision !== 'allow') {
       if (answer.scope !== SCOPES.ONCE) this.remember(request, 'exclude', answer.scope, ctx);
@@ -214,7 +220,7 @@ class PermissionEngine extends EventEmitter {
     return allow(LAYERS.HOST, 'allowed by the host', answer.scope);
   }
 
-  async ask(request, ctx) {
+  async ask(request, ctx, callback = this.onRequest) {
     this.emit('event', securityEvent('permission.requested', {
       appId: this.appId, sessionId: ctx.sessionId || null, toolCallId: request.toolCallId, operation: request.operation,
       resources: request.resources.map((r) => ({ type: r.type, value: r.value })),
@@ -229,7 +235,7 @@ class PermissionEngine extends EventEmitter {
         sessionId: ctx.sessionId || null,
         scopes: this.profile.allowsPersistentRules ? [SCOPES.ONCE, SCOPES.SESSION, SCOPES.PERSISTENT] : [SCOPES.ONCE, SCOPES.SESSION],
       });
-      const pending = Promise.resolve().then(() => this.onRequest(view, { sessionId: ctx.sessionId || null, signal: ctx.signal || null }));
+      const pending = Promise.resolve().then(() => callback(view, { sessionId: ctx.sessionId || null, signal: ctx.signal || null }));
       const guards = [new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); if (timer.unref) timer.unref(); })];
       if (ctx.signal) {
         if (ctx.signal.aborted) return null;

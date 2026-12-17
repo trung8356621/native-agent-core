@@ -200,3 +200,15 @@ test('network and capability rules match exactly; URL with secrets in path is ex
   assert.throws(() => createPermissionEngine({ appId: 'app', rules: [{ effect: 'allow', operations: ['file.read'], resources: ['relative/dir/**'] }] }), /safe absolute path/);
   assert.throws(() => createPermissionEngine({ appId: 'app', rules: [{ effect: 'allow', operations: ['teleport'] }] }), /unknown operation/);
 });
+
+test('per-call host callback: used when the engine has none; explicit interactive:false still wins', async () => {
+  const req = { toolCallId: 't', toolName: 'write', operation: 'file.write', resources: [{ type: 'path', value: process.platform === 'win32' ? 'C:\\nac-test\\a.txt' : '/nac-test/a.txt' }], problems: [] };
+  const open = createPermissionEngine({ appId: 'a', profile: 'restricted', exists: () => false, realpath: (p) => p });
+  const asked = [];
+  const r1 = await open.evaluate(req, { sessionId: 's', onRequest: (view) => { asked.push(view.operation); return { decision: 'allow' }; } });
+  assert.equal(r1.decision, 'allow');
+  assert.deepEqual(asked, ['file.write']);
+  const closed = createPermissionEngine({ appId: 'a', profile: 'restricted', interactive: false, exists: () => false, realpath: (p) => p });
+  const r2 = await closed.evaluate(req, { sessionId: 's', onRequest: () => ({ decision: 'allow' }) });
+  assert.equal(r2.decision, 'reject');
+});
