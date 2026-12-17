@@ -6,6 +6,7 @@
 
 Build agent-powered applications without duplicating provider integrations, session management, MCP configuration, and permission handling.
 
+[![CI](https://github.com/trung8356621/native-agent-core/actions/workflows/ci.yml/badge.svg)](https://github.com/trung8356621/native-agent-core/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Package](https://img.shields.io/badge/package-0.1.1-informational)](package.json)
@@ -169,6 +170,7 @@ The SEO application remains a consumer. Its prompts, skills, site data, and busi
 - [MCP](docs/MCP_INTEGRATION.md)
 - [Permissions](docs/PERMISSION_POLICY.md)
 - [Storage and credentials](docs/STORAGE_AND_CREDENTIALS.md)
+- [Mock terminal demo](docs/DEMO.md)
 - [Testing](docs/TESTING.md)
 - [Vietnamese README](README.vi.md)
 

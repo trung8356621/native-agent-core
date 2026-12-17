@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+[![CI](https://github.com/trung8356621/native-agent-core/actions/workflows/ci.yml/badge.svg)](https://github.com/trung8356621/native-agent-core/actions/workflows/ci.yml)
+
 **Runtime Node.js dùng lại được cho native AI agent**, tách từ một ứng dụng tự động hóa SEO đang chạy thật.
 
 Xây ứng dụng có agent mà không phải viết lại tích hợp provider, quản lý session, cấu hình MCP và xử lý permission.
