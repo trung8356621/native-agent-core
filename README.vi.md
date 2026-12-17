@@ -4,45 +4,100 @@
 
 [![CI](https://github.com/trung8356621/native-agent-core/actions/workflows/ci.yml/badge.svg)](https://github.com/trung8356621/native-agent-core/actions/workflows/ci.yml)
 
-**Runtime Node.js dùng lại được cho native AI agent**, tách từ một ứng dụng tự động hóa SEO đang chạy thật.
+**Runtime Node.js dùng lại được cho native AI agent.** Kết nối provider CLI, chạy session, đăng ký MCP tool với permission mặc định deny, và từ 0.2.0:
 
-Xây ứng dụng có agent mà không phải viết lại tích hợp provider, quản lý session, cấu hình MCP và xử lý permission.
+> **Import Skill AI của cộng đồng, chuyển chúng về đúng năng lực mà ứng dụng của bạn đang có, và quản lý phiên bản mà không phụ thuộc vào một provider.**
 
-## Native Agent Core giải quyết vấn đề gì?
+## Thư viện giải quyết vấn đề gì?
 
-Mỗi native agent CLI có cách khởi động process, đăng nhập, session và hỏi quyền tool riêng. Ứng dụng nhúng các CLI này thường phải copy cùng một lớp kết nối: chạy provider, stream sự kiện, hủy lượt, đăng ký MCP và mặc định từ chối tool không an toàn.
+**Agent runtime.** Mỗi native agent CLI có cách khởi động process, đăng nhập, session và hỏi quyền tool riêng. Ứng dụng nhúng các CLI này thường phải copy cùng một lớp kết nối: chạy provider, stream sự kiện, hủy lượt, đăng ký MCP và từ chối tool không an toàn. Native Agent Core giữ lớp đó trong một thư viện.
 
-Native Agent Core giữ runtime đó trong một thư viện. Ứng dụng chủ vẫn giữ prompt, tool nghiệp vụ, storage và giao diện.
+**Skill.** Cộng đồng chia sẻ Skill AI dưới dạng thư mục Markdown (`SKILL.md`, references, agent definition) viết cho một runtime cụ thể: gọi tool của runtime đó, chạy script của nó, giả định quyền của nó. Dán thẳng vào prompt thì hoặc không chạy (tool không tồn tại trong app) hoặc không an toàn (nội dung đòi shell). Skill Engine đọc Skill như dữ liệu không tin cậy, ánh xạ nhu cầu của Skill sang capability mà app thật sự cung cấp, dùng chính Agent của bạn để viết lại thành Native Skill có phiên bản, kiểm tra kết quả, rồi để người dùng kích hoạt, cập nhật hoặc rollback. App tiếp tục chạy offline với phiên bản đã kích hoạt, không bị buộc vào repository gốc hay một AI provider.
 
 ## Tính năng chính
 
-- API `createAgent()` cho host Node.js và Electron
-- Điều phối session ACP: tạo, stream, hủy, resume, đóng
-- Adapter OpenCode, Codex, Antigravity và một provider Responses API thử nghiệm
-- Đăng ký MCP server do consumer cung cấp
-- Permission mặc định deny
-- Cách ly workspace và credential theo `appId`
+Runtime (0.1.x):
+
+- `createAgent()` cho host Node.js và Electron; session ACP: tạo, stream, hủy, resume, đóng
+- Adapter OpenCode, Codex, Antigravity và provider Responses API thử nghiệm
+- MCP server do consumer cung cấp, permission mặc định deny, cách ly theo `appId`
 - Provider ACP giả để demo và test, không cần API key
+
+Skill Engine (0.2.0, tùy chọn):
+
+- Import từ GitHub public (pin theo commit) hoặc thư mục local, có hash, nhận diện license, giới hạn chặt
+- Phát hiện Skill, Skill con, agent definition, reference và yêu cầu runtime, không cần AI
+- Registry capability do host khai báo; mọi ánh xạ do Agent đề xuất đều được kiểm tra, tool tự bịa và nâng quyền bị từ chối
+- Porting bằng AI qua `createAgent()` sẵn có, có retry, checkpoint, resume, hủy
+- Schema Native Skill có phiên bản, validator, preview kèm độ phủ và thay đổi, kích hoạt rõ ràng
+- Kiểm tra cập nhật không gọi AI, port bản cập nhật thành candidate, customization giữ qua cập nhật, rollback
+- Context builder theo budget, không bao giờ cắt quy tắc bắt buộc
+- Store in-memory và filesystem ghi nguyên tử, hoặc adapter riêng; TypeScript declaration; mã lỗi ổn định
 
 ## Cài đặt
 
-Cần Node.js 20 trở lên. Package phân phối từ repository GitHub public này. Chưa publish lên npm (`private: true`).
+Cần Node.js 20 trở lên. Package phân phối từ repository GitHub public này, chưa publish lên npm (`private: true`). Hãy pin tag hoặc commit:
 
 ```bash
 npm install github:trung8356621/native-agent-core#v0.1.1
 ```
 
-Cài từ repository public không cần đăng nhập GitHub. Hãy pin tag hoặc commit.
+Tag `v0.2.0` sẽ được tạo sau khi duyệt release. Trước đó, để thử Skill Engine hãy pin một commit của nhánh `feature/skill-porting-engine`.
 
-## Quick Start
+## Quick Start (dưới 5 phút, không cần API key)
 
 ```bash
+git clone https://github.com/trung8356621/native-agent-core.git
+cd native-agent-core
 npm install
 npm test
 node examples/node-basic/index.js
+node examples/skill-porting/index.js
 ```
 
-Mock provider không gọi model thật và không tốn phí.
+Mock provider không gọi model thật. Kết quả "port" của mock là phép biến đổi cố định để chạy thử pipeline, không phải kết quả AI.
+
+## Skill: luồng sử dụng
+
+```js
+const { createAgent, createSkillManager, createFileSystemSkillStore } = require('@trung8356621/native-agent-core');
+
+const agent = createAgent({ appId: 'my-app', provider: 'opencode', permissionPolicy: { allowedTools: [], autoAllowTools: false } });
+const skills = createSkillManager({
+  appId: 'my-app',
+  agent,
+  storage: createFileSystemSkillStore({ root: '/path/to/app-data/skills' }),
+  capabilities: [
+    { id: 'article.read', description: 'Đọc bản nháp bài viết', permissions: ['read'] },
+    { id: 'browser.read', description: 'Tải và render trang public', permissions: ['read'], satisfies: ['network:network.fetch'] },
+  ],
+});
+
+const source = await skills.importGithub({ repository: 'owner/repo', ref: 'main', path: 'skills' });
+const catalog = await skills.discover(source);
+const preview = await skills.port({ source, skillIds: ['selected-skill'] });
+await skills.activate(preview.id);          // chỉ sau khi người dùng xác nhận
+
+const ctx = await skills.buildContext({ skillIds: ['selected-skill'], task: 'review bản nháp', budget: 4000 });
+// ctx.context đưa vào prompt; ctx.skills ghi version, hash, commit nguồn để audit
+
+const updates = await skills.checkUpdates(); // không gọi AI
+const next = await skills.prepareUpdate('selected-skill');
+await skills.rollback('selected-skill');
+```
+
+Không có Agent thì item trả về `provider_required`, thư viện không giả kết quả. Chi tiết: [docs/skill-engine.md](docs/skill-engine.md).
+
+## Mô hình bảo mật
+
+- Nội dung upstream là dữ liệu. Không bao giờ được thực thi, không tự đăng ký MCP, không tự cấp tool, không đổi policy của host.
+- Đường dẫn được chuẩn hóa; path traversal, symlink, submodule bị bỏ qua; redirect chỉ trong host GitHub; giới hạn kích thước, số file, thời gian.
+- Header xác thực lấy từ adapter của host và không được lưu; secret bị che trong prompt, lỗi và context.
+- Prompt porting không chứa dữ liệu host, chỉ mô tả capability.
+- Kết quả Agent được kiểm tra: capability lạ, nâng quyền, trường phạm vi, chỉ thị injection và secret đều bị từ chối.
+- Kích hoạt phải rõ ràng và được kiểm tra lại; license không xác định cần xác nhận.
+
+Chi tiết: [docs/skill-security.md](docs/skill-security.md).
 
 ## Provider
 
@@ -55,12 +110,19 @@ Mock provider không gọi model thật và không tốn phí.
 | `anthropic-claude-code` | Policy blocked | Không khởi động |
 | `mock-acp` | Test và demo | Không phải model thật |
 
-Dự án này không phải đối tác chính thức của các nhà cung cấp AI.
+Dự án này không phải đối tác chính thức của các nhà cung cấp AI, cũng không liên kết với tác giả các Skill bạn import.
+
+## Giới hạn hiện tại
+
+- Thư viện giai đoạn `0.x`; API Skill Engine có thể còn thay đổi trước 1.0.
+- Chất lượng port bằng AI mới chỉ được chạy với mock cố định. Hãy duyệt bản port thật trước khi kích hoạt.
+- Phát hiện yêu cầu runtime và injection là heuristic; bảo đảm cấu trúc đến từ registry capability và permission policy.
+- Nguồn remote hiện chỉ có GitHub. Filesystem store nguyên tử theo từng bản ghi nhưng không khóa giữa nhiều process.
 
 ## Tài liệu
 
-Tài liệu chi tiết nằm trong `docs/`. Bản tiếng Anh là README chính: [README.md](README.md).
+[Skill Engine](docs/skill-engine.md) · [Schema](docs/skill-schema.md) · [Bảo mật](docs/skill-security.md) · [Phiên bản](docs/skill-versioning.md) · [Nâng cấp lên 0.2.0](docs/skill-migration.md) · [Kiến trúc](docs/ARCHITECTURE.md) · [Public API](docs/PUBLIC_API.md). Bản tiếng Anh là README chính: [README.md](README.md).
 
 ## Giấy phép
 
-MIT. Xem [LICENSE](LICENSE).
+MIT. Xem [LICENSE](LICENSE) và [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Skill bạn import giữ license riêng của nó.

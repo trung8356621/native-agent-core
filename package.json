@@ -1,8 +1,8 @@
 {
   "name": "@trung8356621/native-agent-core",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
-  "description": "Reusable Node.js runtime for native AI agents with ACP provider integration, session management, MCP tools, and configurable permissions.",
+  "description": "Reusable Node.js runtime for native AI agents: ACP providers, sessions, MCP tools, default-deny permissions, and an optional engine to import, port and version community AI skills.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -19,7 +19,9 @@
     "mcp",
     "nodejs",
     "electron",
-    "agent-runtime"
+    "agent-runtime",
+    "ai-skills",
+    "skill-porting"
   ],
   "main": "src/index.js",
   "types": "src/index.d.ts",
