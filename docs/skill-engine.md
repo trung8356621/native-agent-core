@@ -57,7 +57,19 @@ const skills = createSkillManager({
 });
 ```
 
-`agent` can be a `createAgent()` runtime or any object with `complete({ prompt, signal })` that returns text (or `{ text, provider, model }`). A `createAgent()` runtime that has MCP servers or auto-allowed tools is refused for porting (`PORTING_AGENT_NOT_ISOLATED`) unless you pass `agentOptions: { allowToolAccess: true }`. Use a dedicated runtime for porting.
+`agent` can be a `createAgent()` runtime or any object with `complete({ prompt, signal })` that returns text (or `{ text, provider, model }`). Use a dedicated runtime for porting.
+
+### Porting isolation (fail closed)
+
+A porting turn sends untrusted skill text to a model, so the session must not be able to use tools. ACP permission callbacks are not enough: some providers run built-in tools (file edits, shell) without asking. For a `createAgent()` runtime the porting adapter therefore:
+
+1. refuses a runtime that has MCP servers or a policy that allows tools;
+2. calls `agent.verifyIsolation({ providerId, mode: 'no_tools' })` before every turn and refuses the turn (`PORTING_AGENT_NOT_ISOLATED`) unless the provider proves that its sessions have no usable tools. Providers without `verifyIsolation()` are refused;
+3. aborts the turn and discards the output (`ISOLATION_BREACH`) if any tool call reaches `in_progress` or `completed`. Tool attempts the provider denies are counted in `isolation.denied_tool_attempts`.
+
+After `PORTING_AGENT_NOT_ISOLATED` or `ISOLATION_BREACH`, the remaining skills of the job are not sent to the provider.
+
+OpenCode (2.5.1) is the only built-in ACP provider with `verifyIsolation()`. It writes an `opencode.json` that denies every known tool action into the session workspace, then checks `opencode --standalone debug config` and `debug agents` from that directory. It fails closed on an untested OpenCode version, MCP servers, plugins or custom tools/agents in the effective config, or any action that does not resolve to `deny`. Plugins the host has reviewed can be listed in `settings.isolation.opencode.trustedPlugins`. Known limit: OpenCode's free model gateway refuses requests when the Code Mode `execute` tool is denied, so free OpenCode models cannot be used for porting in this mode.
 
 ## Import
 
@@ -170,7 +182,7 @@ await session.run({ prompt: `${ctx.context}\n\n${userPrompt}` });
 
 ## Error codes
 
-All errors are `SkillError` with a stable `code` and the runtime's `kind`: `SOURCE_INVALID`, `SOURCE_NOT_FOUND`, `SOURCE_TOO_LARGE`, `SOURCE_TOO_MANY_FILES`, `NETWORK_ERROR`, `RATE_LIMITED`, `AUTH_REQUIRED`, `TIMEOUT`, `REDIRECT_BLOCKED`, `PATH_UNSAFE`, `SKILL_NOT_FOUND`, `PROVIDER_REQUIRED`, `INVALID_MODEL_OUTPUT`, `VALIDATION_FAILED`, `CAPABILITY_INVALID`, `PERMISSION_ESCALATION`, `PORTING_AGENT_NOT_ISOLATED`, `CANCELLED`, `JOB_NOT_FOUND`, `PREVIEW_NOT_FOUND`, `VERSION_NOT_FOUND`, `ACTIVATION_BLOCKED`, `STORAGE_ERROR`, `STORAGE_CONFLICT`, `BUDGET_EXCEEDED`.
+All errors are `SkillError` with a stable `code` and the runtime's `kind`: `SOURCE_INVALID`, `SOURCE_NOT_FOUND`, `SOURCE_TOO_LARGE`, `SOURCE_TOO_MANY_FILES`, `NETWORK_ERROR`, `RATE_LIMITED`, `AUTH_REQUIRED`, `TIMEOUT`, `REDIRECT_BLOCKED`, `PATH_UNSAFE`, `SKILL_NOT_FOUND`, `PROVIDER_REQUIRED`, `INVALID_MODEL_OUTPUT`, `VALIDATION_FAILED`, `CAPABILITY_INVALID`, `PERMISSION_ESCALATION`, `PORTING_AGENT_NOT_ISOLATED`, `ISOLATION_BREACH`, `CANCELLED`, `JOB_NOT_FOUND`, `PREVIEW_NOT_FOUND`, `VERSION_NOT_FOUND`, `ACTIVATION_BLOCKED`, `STORAGE_ERROR`, `STORAGE_CONFLICT`, `BUDGET_EXCEEDED`.
 
 ## Related documents
 

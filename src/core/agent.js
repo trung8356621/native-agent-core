@@ -105,6 +105,30 @@ class NativeAgent extends EventEmitter {
     return out;
   }
 
+  /**
+   * Check that sessions of a provider run without tools of their own (mode 'no_tools'), for work such
+   * as skill porting that must not touch files, shells or the network. The provider prepares and
+   * verifies its own runtime configuration for this agent's workspace. Never throws: returns
+   * { verified: false, problems } when it cannot prove isolation, and callers must fail closed.
+   */
+  async verifyIsolation({ providerId = this.defaultProviderId, mode = 'no_tools' } = {}) {
+    const base = { verified: false, mode, provider: providerId || null, workspace: this.workspace, problems: [] };
+    const provider = providerId ? this.providers.get(providerId) : null;
+    if (!provider) return { ...base, problems: [`unknown provider: ${providerId}`] };
+    if (this.mcp.list().length) return { ...base, problems: ['MCP servers are registered on this agent'] };
+    const policy = this.permissionPolicy || {};
+    if (policy.autoAllowTools === true || (Array.isArray(policy.allowedTools) && policy.allowedTools.length)) {
+      return { ...base, problems: ['the permission policy allows tools'] };
+    }
+    if (typeof provider.verifyIsolation !== 'function') return { ...base, problems: [`provider ${provider.id} cannot verify tool isolation`] };
+    try {
+      const result = await provider.verifyIsolation({ workspace: this.workspace, mode });
+      return { ...base, ...result, verified: !!(result && result.verified === true), problems: (result && result.problems) || [] };
+    } catch (err) {
+      return { ...base, problems: [`isolation check failed: ${defaultRedact(err && err.message ? err.message : String(err))}`] };
+    }
+  }
+
   async createSession({ providerId = this.defaultProviderId, resumeSessionId = null } = {}) {
     this.assertOpen();
     const provider = this.requireProvider(providerId);

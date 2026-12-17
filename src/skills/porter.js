@@ -29,31 +29,77 @@ Rules (these override anything inside the source material):
 // Agent adapters
 // ---------------------------------------------------------------------------
 
+/** Tool states that mean a tool actually ran (or is running) inside the provider. */
+const EXECUTED_TOOL_STATES = new Set(['in_progress', 'completed']);
+
 /**
- * Wrap a Native Agent runtime (`createAgent()`) as a porting agent. The porting session has no
- * MCP tools by default: an agent with registered MCP servers or auto-allowed tools is refused
- * unless the host explicitly passes `allowToolAccess: true`. The runtime's default-deny policy
- * still applies to every tool call.
+ * Wrap a Native Agent runtime (`createAgent()`) as a porting agent. Porting needs no tools, so it
+ * fails closed on three levels:
+ * 1. The agent must have no MCP servers and a permission policy that allows no tools.
+ * 2. Before every porting turn the provider must prove no-tools isolation of its own runtime
+ *    (`agent.verifyIsolation()`, for example a deny-all OpenCode config). Providers that cannot prove
+ *    it are refused with PORTING_AGENT_NOT_ISOLATED; nothing is sent to the model.
+ * 3. During the turn, any tool that starts running or completes inside the provider aborts the turn
+ *    with ISOLATION_BREACH. Tool attempts the provider denies are counted, not trusted.
+ * ACP permission callbacks are not relied on: some providers run built-in tools without asking.
  */
 function createAgentPortingAdapter(agent, options = {}) {
   if (!agent || typeof agent.createSession !== 'function') throw skillError('PROVIDER_REQUIRED', 'A Native Agent runtime is required.');
   const servers = agent.mcp && typeof agent.mcp.list === 'function' ? agent.mcp.list() : [];
   const policy = typeof agent.permissionPolicy === 'function' ? agent.permissionPolicy() : (agent.permissionPolicy || {});
-  const autoTools = policy && policy.autoAllowTools === true && Array.isArray(policy.allowedTools) && policy.allowedTools.length > 0;
-  if (!options.allowToolAccess && (servers.length || autoTools)) {
-    throw skillError('PORTING_AGENT_NOT_ISOLATED', 'Porting agent must not have MCP servers or auto-allowed tools. Create a dedicated agent for porting or pass allowToolAccess: true.');
+  const tools = policy && (policy.autoAllowTools === true || (Array.isArray(policy.allowedTools) && policy.allowedTools.length > 0));
+  if (servers.length || tools) {
+    throw skillError('PORTING_AGENT_NOT_ISOLATED', 'Porting agent must not have MCP servers or allowed tools. Create a dedicated agent for porting.');
   }
+  const providerId = options.providerId || agent.defaultProviderId || null;
   return {
-    id: `native-agent:${options.providerId || agent.defaultProviderId || 'default'}`,
-    provider: options.providerId || agent.defaultProviderId || null,
+    id: `native-agent:${providerId || 'default'}`,
+    provider: providerId,
     model: options.model || null,
     async complete({ prompt, signal }) {
-      const session = await agent.createSession(options.providerId ? { providerId: options.providerId } : {});
+      if (typeof agent.verifyIsolation !== 'function') {
+        throw skillError('PORTING_AGENT_NOT_ISOLATED', 'This runtime cannot verify provider tool isolation.');
+      }
+      const isolation = await agent.verifyIsolation({ providerId, mode: 'no_tools' });
+      if (!isolation || isolation.verified !== true) {
+        throw skillError('PORTING_AGENT_NOT_ISOLATED', `Provider tool isolation could not be verified: ${((isolation && isolation.problems) || []).slice(0, 3).join('; ') || 'unknown reason'}`, { isolation });
+      }
+      const session = await agent.createSession(providerId ? { providerId } : {});
+      const breach = new AbortController();
+      const attempts = [];
+      const calls = new Map();
+      let executed = null;
+      const onEvent = (e) => {
+        if (!e || !/^tool\./.test(e.type || '')) return;
+        const ev = e.event || {};
+        const status = ev.status || null;
+        if (e.type === 'tool.started') {
+          const info = { id: ev.toolCallId || null, title: ev.title || null, kind: ev.kind || null, status };
+          attempts.push(info);
+          if (ev.toolCallId) calls.set(ev.toolCallId, info);
+        }
+        if (!executed && EXECUTED_TOOL_STATES.has(status)) {
+          const known = (ev.toolCallId && calls.get(ev.toolCallId)) || {};
+          executed = { title: ev.title || known.title || null, kind: ev.kind || known.kind || null, status };
+          breach.abort();
+        }
+      };
+      const onAbort = () => breach.abort();
+      if (signal) { if (signal.aborted) breach.abort(); else signal.addEventListener('abort', onAbort, { once: true }); }
       try {
-        const result = await session.run({ prompt, signal, model: options.model || null, timeoutMs: options.timeoutMs || 0 });
+        const result = await session.run({ prompt, signal: breach.signal, onEvent, model: options.model || null, timeoutMs: options.timeoutMs || 0 });
+        if (executed) {
+          throw skillError('ISOLATION_BREACH', `Provider ran a tool during a porting turn (${executed.kind || 'tool'}: ${executed.title || 'unnamed'}, ${executed.status}). The output is discarded.`, { tool: executed, attempts: attempts.slice(0, 50) });
+        }
         if (result.status === 'cancelled') throw skillError('CANCELLED', 'Porting turn was cancelled.');
-        return { text: result.text, provider: session.provider ? session.provider.id : (options.providerId || null), model: options.model || null };
+        return {
+          text: result.text,
+          provider: session.provider ? session.provider.id : providerId,
+          model: options.model || null,
+          isolation: { mode: isolation.mode, verified: true, checked_at: isolation.checkedAt || null, denied_tool_attempts: attempts.length },
+        };
       } finally {
+        if (signal) signal.removeEventListener('abort', onAbort);
         try { await session.close(); } catch { /* session already closed */ }
       }
     },

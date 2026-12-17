@@ -22,6 +22,7 @@ const SKILL_ERROR_CODES = Object.freeze({
   CAPABILITY_INVALID: { kind: 'unsupported' },
   PERMISSION_ESCALATION: { kind: 'permission_denied' },
   PORTING_AGENT_NOT_ISOLATED: { kind: 'security_blocked' },
+  ISOLATION_BREACH: { kind: 'security_blocked' },
   CANCELLED: { kind: 'cancelled' },
   JOB_NOT_FOUND: { kind: 'unsupported' },
   PREVIEW_NOT_FOUND: { kind: 'unsupported' },

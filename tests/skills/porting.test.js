@@ -228,9 +228,11 @@ test('cancellation and resume after an interrupted job', async () => {
   await assert.rejects(restarted.resumePort('job_00000000000000000000'), (err) => err.code === 'JOB_NOT_FOUND');
 });
 
-function fakeProvider() {
+function fakeProvider({ isolated = true } = {}) {
   return {
     id: 'fake',
+    // The fake ACP agent has no tools of its own.
+    ...(isolated ? { async verifyIsolation({ workspace }) { return { verified: true, mode: 'no_tools', provider: 'fake', workspace, problems: [] }; } } : {}),
     kind: 'acp',
     label: 'fake',
     capabilities: { streaming: true, cancellation: true, sessionResume: true, toolCalls: true, mcp: true, mcpTransports: ['http'], files: false, images: false },
@@ -261,6 +263,16 @@ test('ports through the existing createAgent() runtime with the mock ACP provide
     assert.equal(p2.items[0].status, 'failed');
     assert.equal(p2.items[0].error.code, 'PORTING_AGENT_NOT_ISOLATED');
     await withTools.shutdown();
+
+    // A provider that cannot prove its own tool isolation is refused before any prompt is sent.
+    const unverified = createAgent({ appId: 'test-app', workspace: tmp('nac-agent-'), includeBuiltinProviders: false, providers: [fakeProvider({ isolated: false })], provider: 'fake' });
+    const m3 = createSkillManager({ appId: 'test-app', agent: unverified });
+    const src3 = await m3.importLocal({ path: copyFixture() });
+    const p3 = await m3.port({ source: src3, skillIds: ['alpha-writing', 'beta-audit'] });
+    assert.equal(p3.items[0].error.code, 'PORTING_AGENT_NOT_ISOLATED');
+    assert.equal(p3.items[1].status, 'failed');
+    assert.match(p3.items[1].error.message, /^Not attempted/);
+    await unverified.shutdown();
   } finally {
     await agent.shutdown();
   }

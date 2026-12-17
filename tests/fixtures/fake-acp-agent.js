@@ -79,6 +79,14 @@ async function onRequest(msg) {
     session.cancelled = false;
     session.turns += 1;
     const text = (params.prompt || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    // Canaries: a provider that runs its own tool without a permission request, or one that denies it.
+    if (text.includes('CANARY_TOOL_EXECUTED') || text.includes('CANARY_TOOL_DENIED')) {
+      const executed = text.includes('CANARY_TOOL_EXECUTED');
+      update(params.sessionId, { sessionUpdate: 'tool_call', toolCallId: 'canary-1', title: 'shell', kind: 'execute', status: 'pending', rawInput: { command: 'echo canary' } });
+      update(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'canary-1', status: executed ? 'in_progress' : 'failed' });
+      if (executed) update(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'canary-1', status: 'completed' });
+      await new Promise((r) => setTimeout(r, 20));
+    }
     if (text.includes('PORT_REQUEST_JSON')) {
       // Skill porting request: answer with the deterministic mock port (not a model).
       const { mockPortOutput } = require('../../src/skills/mock-agent');

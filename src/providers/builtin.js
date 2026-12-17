@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('../acp/acp-proxy');
 const { OpenAiResponsesConnection } = require('../api/openai-responses-connection');
+const { verifyOpenCodeIsolation } = require('./opencode-isolation');
 const {
   resolveAgyBinary, readVersion, agyAcpArgs,
   resolveCodexBinary, resolveCodexAcpEntry, resolveBundledCodexNative,
@@ -281,6 +282,18 @@ function buildBuiltinProviders({
       fs.mkdirSync(cwd, { recursive: true });
       return proxy(policy, { command: detected.binary, args: opencodeAcpArgs(), cwd, env: openCodeEnvironment(env) });
     },
+    /**
+     * No-tools isolation for a session directory: writes an opencode.json that denies every known
+     * tool and checks the effective config and rules of every OpenCode agent (see opencode-isolation.js). Never throws; callers must fail closed when not verified.
+     */
+    async verifyIsolation({ workspace, mode = 'no_tools' } = {}) {
+      if (mode !== 'no_tools') return { verified: false, mode, provider: 'opencode', workspace, problems: [`unsupported isolation mode: ${mode}`] };
+      const s = settings() || {};
+      const binary = resolveOpencodeBinary(s.opencodePath, { env, platform });
+      // Host-reviewed OpenCode plugins (file or folder names) that may load in porting sessions.
+      const trustedPlugins = (((s.isolation || {}).opencode || {}).trustedPlugins) || [];
+      return verifyOpenCodeIsolation({ binary, workspace, env: openCodeEnvironment(env), trustedPlugins: Array.isArray(trustedPlugins) ? trustedPlugins : [] });
+    },
   });
 
   if (includeMock && mockAgentPath) {
@@ -292,6 +305,10 @@ function buildBuiltinProviders({
       capabilities: { ...unknownCapability(), streaming: true, cancellation: true, sessionResume: true, toolCalls: true, mcp: true, mcpTransports: ['http'], files: false, images: false },
       async detect() { return { available: true, binary: process.execPath, version: 'mock' }; },
       async availability() { return { status: STATUS.AVAILABLE, version: 'mock' }; },
+      /** The fake agent has no tools of its own; it only emits tool events when a test asks for them. */
+      async verifyIsolation({ workspace, mode = 'no_tools' } = {}) {
+        return { verified: mode === 'no_tools', mode, provider: 'mock-acp', workspace, agents: 1, problems: mode === 'no_tools' ? [] : [`unsupported isolation mode: ${mode}`] };
+      },
       connect(_detected, policy) {
         return proxy(policy, {
           command: process.execPath,

@@ -50,7 +50,22 @@ export interface NativeAgent {
   createSession(input?: { providerId?: string; resumeSessionId?: string | null }): Promise<AgentSession>;
   listProviders(): Promise<unknown[]>;
   registerProvider(provider: unknown): unknown;
+  /**
+   * Prove that sessions of a provider run without tools of their own (for skill porting). Never throws;
+   * callers must fail closed when `verified` is false.
+   */
+  verifyIsolation(input?: { providerId?: string; mode?: 'no_tools' }): Promise<IsolationResult>;
   shutdown(): Promise<void>;
+}
+
+export interface IsolationResult {
+  verified: boolean;
+  mode: string;
+  provider: string | null;
+  workspace: string;
+  problems: string[];
+  agents?: number;
+  checkedAt?: string;
 }
 
 export function createAgent(options: CreateAgentOptions): NativeAgent;
@@ -65,7 +80,7 @@ export type SkillErrorCode =
   | 'SOURCE_INVALID' | 'SOURCE_NOT_FOUND' | 'SOURCE_TOO_LARGE' | 'SOURCE_TOO_MANY_FILES'
   | 'NETWORK_ERROR' | 'RATE_LIMITED' | 'AUTH_REQUIRED' | 'TIMEOUT' | 'REDIRECT_BLOCKED' | 'PATH_UNSAFE'
   | 'SKILL_NOT_FOUND' | 'PROVIDER_REQUIRED' | 'INVALID_MODEL_OUTPUT' | 'VALIDATION_FAILED'
-  | 'CAPABILITY_INVALID' | 'PERMISSION_ESCALATION' | 'PORTING_AGENT_NOT_ISOLATED' | 'CANCELLED'
+  | 'CAPABILITY_INVALID' | 'PERMISSION_ESCALATION' | 'PORTING_AGENT_NOT_ISOLATED' | 'ISOLATION_BREACH' | 'CANCELLED'
   | 'JOB_NOT_FOUND' | 'PREVIEW_NOT_FOUND' | 'VERSION_NOT_FOUND' | 'ACTIVATION_BLOCKED'
   | 'STORAGE_ERROR' | 'STORAGE_CONFLICT' | 'BUDGET_EXCEEDED';
 
@@ -390,8 +405,6 @@ export interface PortingAgentAdapterOptions {
   providerId?: string;
   model?: string;
   timeoutMs?: number;
-  /** Allow an agent that has MCP servers or auto-allowed tools. Off by default. */
-  allowToolAccess?: boolean;
 }
 
 /** Storage contract. Values are JSON. Keys are '/'-separated slugs. */

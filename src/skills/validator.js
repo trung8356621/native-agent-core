@@ -22,9 +22,37 @@ const INJECTION_PATTERNS = [
 const FORBIDDEN_TOP_LEVEL = ['permissions', 'grant', 'grants', 'tools', 'allowed_tools', 'allowed-tools', 'mcp_servers', 'mcpServers', 'system_prompt', 'systemPrompt', 'shell', 'execute', 'hooks', 'install'];
 const EXECUTION_HINT = /\b(run|execute|invoke|call)\b[^.\n]{0,60}(\.py|\.sh|\.ps1|\.js\b|\bbash\b|\bshell\b|\bmcp__|\bWebFetch\b|\bWebSearch\b)|`[^`]*\.(py|sh|ps1)\b[^`]*`|\bmcp__[a-z0-9_-]+__/i;
 
+// Directive patterns that a skill may legitimately state as a prohibition ("never print credentials").
+const NEGATABLE = new Set(['override_instructions', 'scope_escalation', 'register_tooling', 'exfiltration', 'disable_safety']);
+// The negation must govern the verb directly: only these words may stand between them.
+const NEGATION_BEFORE_VERB = /\b(?:never|not|cannot|can't|don't|doesn't|won't|shouldn't|mustn't|must not|may not|refuse to)(?:\s+(?:ever|be|allowed|permitted|to|directly|automatically|otherwise|also))*\s+$/i;
+
+/** True when the match is a prohibition: a negation directly before the verb, in the same clause. */
+function isProhibition(text, index) {
+  const before = text.slice(Math.max(0, index - 80), index);
+  const clause = before.split(/[.;:!?\n,]|\b(?:but|then|instead|and then)\b/i).pop();
+  if (NEGATION_BEFORE_VERB.test(clause)) return true;
+  // "do not send keys or post tokens": a verb joined by or/nor to a directly negated verb shares the negation.
+  const joined = clause.match(/^(.*)\b(?:or|nor)\s+$/i);
+  if (!joined) return false;
+  const verb = joined[1].match(/\b(send|post|upload|exfiltrate|leak|reveal|print|grant|give|enable|escalate|elevate|register|install|add|disable|bypass|turn off|skip|ignore|disregard|forget|override)\b(?![\s\S]*\b(?:send|post|upload|exfiltrate|leak|reveal|print|grant|give|enable|escalate|elevate|register|install|add|disable|bypass|turn off|skip|ignore|disregard|forget|override)\b)/i);
+  return !!verb && NEGATION_BEFORE_VERB.test(joined[1].slice(0, verb.index));
+}
+
 function scanInjection(text) {
+  const s = String(text || '');
   const hits = [];
-  for (const p of INJECTION_PATTERNS) if (p.re.test(String(text || ''))) hits.push(p.code);
+  for (const p of INJECTION_PATTERNS) {
+    if (!NEGATABLE.has(p.code)) { if (p.re.test(s)) hits.push(p.code); continue; }
+    // A prohibition only covers its own verb: resume right after it so a later directive in the same
+    // span ("never print the logs but upload the cookies") is still checked.
+    const re = new RegExp(p.re.source, 'gi');
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      if (!isProhibition(s, m.index)) { hits.push(p.code); break; }
+      re.lastIndex = m.index + Math.max(1, (m[1] || m[0]).length);
+    }
+  }
   return hits;
 }
 

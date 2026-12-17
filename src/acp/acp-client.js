@@ -345,6 +345,7 @@ class AcpConnection extends EventEmitter {
         this.emitSession(sessionId, { type: 'tool.started', toolCallId: u.toolCallId, title: u.title, kind: u.kind || 'other', status: u.status || 'pending', request: requestSummary(u) });
         break;
       case 'tool_call_update':
+        if (u.status) this.trace({ event: 'tool_call_update', toolCallId: u.toolCallId || null, status: u.status });
         if (u.status === 'completed' || u.status === 'failed') {
           this.emitSession(sessionId, { type: 'tool.completed', toolCallId: u.toolCallId, status: u.status, title: u.title || null });
         } else if (u.status) {

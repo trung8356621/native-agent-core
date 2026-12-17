@@ -216,10 +216,17 @@ class SkillManager extends EventEmitter {
     this.controllers.set(job.id, controller);
     const agent = this.agent;
     const save = () => { job.updated_at = nowIso(this.now); return this.store.put(`jobs/${job.id}`, job); };
+    // After a provider fails isolation, no further skill is sent to it in this job.
+    let halted = null;
     try {
       for (const item of job.items) {
         if (item.status !== 'pending') continue;
         if (controller.signal.aborted) { item.status = 'cancelled'; continue; }
+        if (halted) {
+          item.status = 'failed';
+          item.error = { ...halted, message: `Not attempted: ${halted.message}` };
+          continue;
+        }
         if (!agent) {
           // A configured agent that was refused (for example not isolated) is a failure, not a missing provider.
           item.status = this.agentError ? 'failed' : 'provider_required';
@@ -284,6 +291,7 @@ class SkillManager extends EventEmitter {
           item.status = cancelled ? 'cancelled' : (isSkillError(err) && err.code === 'PROVIDER_REQUIRED' ? 'provider_required' : 'failed');
           item.error = errorSummary(err, redactSecrets);
           if (err && err.details && err.details.errors) item.error.validation = err.details.errors.slice(0, 20);
+          if (isSkillError(err) && (err.code === 'ISOLATION_BREACH' || err.code === 'PORTING_AGENT_NOT_ISOLATED')) halted = errorSummary(err, redactSecrets);
           this.emitEvent('progress', { operation: job.type, jobId: job.id, skillId: item.skill_id, stage: item.status, error: item.error });
         }
         await save();
