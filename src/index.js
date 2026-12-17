@@ -12,7 +12,7 @@ const permission = require('./permission/policy');
 const { McpRegistry } = require('./mcp/registry');
 const storage = require('./storage/memory');
 const processManager = require('./runtime/process-manager');
-const { filteredEnv } = require('./runtime/env');
+const { filteredEnv, BLOCKED_ENV } = require('./runtime/env');
 const { prepareAgyEnvironment } = require('./runtime/agy-environment');
 const { runInteractiveAuth } = require('./runtime/interactive-auth');
 const { collectEmbeddedInputs, EMBEDDED_NOTE } = require('./acp/embedded-inputs');
@@ -41,6 +41,7 @@ module.exports = {
   redact: storage.defaultRedact,
   processManager,
   filteredEnv,
+  BLOCKED_ENV,
   prepareAgyEnvironment,
   runInteractiveAuth,
   collectEmbeddedInputs,

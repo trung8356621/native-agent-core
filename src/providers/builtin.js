@@ -13,7 +13,7 @@ const { prepareAgyEnvironment } = require('../runtime/agy-environment');
 const { filteredEnv } = require('../runtime/env');
 const { STATUS, securityGate, applyRiskAcceptance } = require('./status');
 
-const CLIENT_INFO = { name: 'native-agent-core', title: 'Native Agent Core', version: '0.1.0' };
+const CLIENT_INFO = { name: 'native-agent-core', title: 'Native Agent Core', version: '0.1.1' };
 
 /** Official Codex ACP ChatGPT auth method id (`api-key` / gateway are never selected). */
 const CODEX_CHATGPT_AUTH = 'chat-gpt';

@@ -1,0 +1,6 @@
+examples/**/.workspace/
+**/.workspace/
+**/*.bin
+**/acp-trace.jsonl
+tests/
+.github/

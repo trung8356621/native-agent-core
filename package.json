@@ -1,14 +1,36 @@
 {
   "name": "@trung8356621/native-agent-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
-  "description": "Standalone Node.js runtime for native agent providers, sessions, MCP registration and permission policy.",
+  "description": "Reusable Node.js runtime for native AI agents with ACP provider integration, session management, MCP tools, and configurable permissions.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/trung8356621/native-agent-core.git"
+  },
+  "homepage": "https://github.com/trung8356621/native-agent-core#readme",
+  "bugs": {
+    "url": "https://github.com/trung8356621/native-agent-core/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "agent-client-protocol",
+    "acp",
+    "mcp",
+    "nodejs",
+    "electron",
+    "agent-runtime"
+  ],
   "main": "src/index.js",
   "types": "src/index.d.ts",
   "files": [
     "src",
+    "examples",
     "README.md",
+    "README.vi.md",
     "CHANGELOG.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
     "AGENTS.md",
     "docs"
   ],

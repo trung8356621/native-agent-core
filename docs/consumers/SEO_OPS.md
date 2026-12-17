@@ -1,17 +1,15 @@
 # SEO-OPS Desktop integration
 
-Đã thực hiện trong working tree `D:\work\desktop-agent`. Chưa commit repository Desktop.
+SEO-OPS Desktop is a consumer of Native Agent Core. Product behavior stays in the Desktop repository.
 
-Desktop giữ:
+Desktop keeps:
 
-- SEO-OPS MCP client và tool names
-- Permission policy `autoAllowSeoTools`
-- SessionService, prompt, skill, Planning, Foundation
-- SQLite, settings, Electron IPC
-- Profile Antigravity `seo-ops-desktop`
+- SEO-OPS MCP client and tool names
+- Permission policy for SEO tools
+- Session service, prompts, skills, and planning UI
+- SQLite, settings, and Electron IPC
+- The existing Antigravity profile directory
 
-Desktop dùng Native Agent Core cho ACP client, ACP proxy, process discovery, provider status, model config, quota, Responses API và embedded inputs.
+Desktop uses Native Agent Core for the ACP client, ACP proxy, process discovery, provider status, model config, quota helpers, Responses API adapter, and embedded inputs.
 
-Các file Desktop tương ứng là adapter mỏng. Regression `npm test`: 445/445 PASS sau tích hợp.
-
-Không đổi thao tác chọn provider của Owner. Không chạy `npm start` trong task này.
+The corresponding Desktop files are thin adapters. Desktop pins the library by Git tag or commit.

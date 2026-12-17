@@ -226,3 +226,15 @@ test('node-only runtime does not import electron and listeners are cleaned up', 
 test('stdio MCP is rejected by the default HTTP-only runtime', async () => {
   assert.throws(() => agent({ mcpServers: [{ type: 'stdio', name: 'local', command: 'x' }] }), (err) => err.kind === 'unsupported');
 });
+
+test('environment filter drops provider keys and optional host names', () => {
+  const { filteredEnv } = require('../src/runtime/env');
+  const env = filteredEnv({
+    PATH: 'keep',
+    OPENAI_API_KEY: 'drop',
+    HOST_APP_KEY: 'drop-too',
+  }, ['HOST_APP_KEY']);
+  assert.equal(env.PATH, 'keep');
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  assert.equal(env.HOST_APP_KEY, undefined);
+});

@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  library:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm pack --dry-run
+      - run: node examples/node-basic/index.js
+      - run: node examples/streaming/index.js
+      - run: node examples/cancel/index.js
+      - run: node examples/custom-mcp/index.js
+      - run: node examples/permission/index.js
+      - run: node examples/electron-host/index.js

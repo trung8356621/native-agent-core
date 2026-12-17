@@ -183,7 +183,7 @@ function catalogView(configOptions, { billingMode = null, freeOnly = false } = {
 }
 
 /**
- * Builds ordered set_config_option steps from Owner prefs.
+ * Builds ordered set_config_option steps from consumer preferences.
  * Model first, then thought level (model change can rewrite allowed efforts).
  * Empty prefs → no steps (Provider default stays).
  */

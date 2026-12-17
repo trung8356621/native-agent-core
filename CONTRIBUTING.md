@@ -1,9 +1,12 @@
 # Contributing
 
-Repository này private. Thay đổi runtime phải:
+Native Agent Core is a public Node.js library for native agent runtimes.
 
-1. Giữ CommonJS và Node.js >= 20.
-2. Không thêm dependency Electron vào core.
-3. Thêm test mock cho contract bị ảnh hưởng.
-4. Chạy `npm test` và `npm run lint`.
-5. Không gọi provider thật.
+1. Keep the runtime CommonJS and compatible with Node.js 20 or newer.
+2. Do not add an Electron dependency to the core.
+3. Do not add consumer prompts, product MCP tool names, or business workflows.
+4. Add a mock test for any contract you change.
+5. Run `npm test` and `npm run lint`.
+6. Do not call a real provider, spend quota, or require credentials in tests.
+
+Open an issue before a large API change. Security reports belong in [SECURITY.md](SECURITY.md), not in a public issue that contains a secret.

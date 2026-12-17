@@ -5,4 +5,5 @@ node_modules/
 coverage/
 .native-agent-workspace/
 examples/**/.workspace/
+**/.workspace/
 *.tgz

@@ -1,98 +1,70 @@
 # Native Agent Core
 
-Native Agent Core là thư viện Node.js độc lập để chạy native agent provider, quản lý session, stream sự kiện, đăng ký MCP và áp dụng permission policy.
+[Tiếng Việt](README.vi.md)
 
-Thư viện được tách từ runtime đang chạy của SEO-OPS Desktop Agent. Consumer dùng chung implementation, không copy provider engine.
+**A reusable Node.js runtime for native AI agents**, extracted from a real-world SEO automation application.
 
-## Native Agent Core là gì?
+Build agent-powered applications without duplicating provider integrations, session management, MCP configuration, and permission handling.
 
-Đây là runtime dùng chung cho các ứng dụng Node.js hoặc Electron cần gọi native agent:
+[![Node.js](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Package](https://img.shields.io/badge/package-0.1.1-informational)](package.json)
+[![npm publish](https://img.shields.io/badge/npm-not%20published-lightgrey)](package.json)
 
-- OpenCode ACP
-- OpenAI Codex ACP
-- Google Antigravity
-- Fosta Responses API
+## What problem does it solve?
 
-Core không chứa nghiệp vụ SEO-OPS, RPA hay Zyvavu.
+Native agent CLIs each bring their own process model, login flow, session protocol, and tool permission prompts. Applications that embed those CLIs tend to copy the same glue: start the provider, stream events, cancel a turn, register MCP servers, and deny unsafe tools by default.
 
-## Giải quyết vấn đề gì?
+Native Agent Core keeps that runtime in one library. The host application still owns prompts, product tools, storage, and UI.
 
-Trước đây Provider Runtime nằm trong SEO-OPS Desktop Agent. Mỗi ứng dụng khác muốn dùng cùng runtime sẽ phải copy code. Native Agent Core giữ một implementation, còn policy, prompt, MCP server và storage do từng ứng dụng cung cấp.
+## Key features
 
-## Phạm vi trách nhiệm
+- `createAgent()` API for Node.js and Electron hosts
+- ACP session orchestration: create, stream, cancel, resume, close
+- Built-in adapters for OpenCode, Codex, Antigravity, and an experimental Responses API provider
+- MCP server registration supplied by the consumer
+- Default-deny permission policy
+- Workspace and credential isolation per `appId`
+- Mock ACP provider for local demos and tests, with no API key
 
-Core chịu trách nhiệm:
-
-- Khám phá executable và khởi động provider runtime
-- Session, streaming, cancel, resume ở mức ACP/API
-- Permission engine mặc định deny
-- Đăng ký MCP server do consumer cung cấp
-- Lọc environment credential trả phí
-- Interface storage, credential, workspace
-
-Core không chịu trách nhiệm:
-
-- SEO-OPS backend, `site_id`, prompt SEO, skill SEO
-- UI Electron, IPC, SQLite của Desktop
-- Tự đăng nhập provider
-- Tự fallback từ provider miễn phí sang provider trả phí
-- Gọi model thật trong test
-
-## Kiến trúc tổng thể
+## Architecture
 
 ```mermaid
 flowchart LR
-  Consumer[Consumer app] --> API[createAgent]
-  API --> Registry[Provider registry]
+  App[Host application] --> API[createAgent]
   API --> Session[Session and events]
   API --> MCP[MCP registry]
   API --> Policy[Permission policy]
-  Registry --> ACP[ACP proxy runtime]
-  Registry --> APIProvider[Responses API adapter]
+  API --> Providers[Provider adapters]
+  Providers --> ACP[ACP proxy runtime]
+  Providers --> APIAdapter[Responses API adapter]
   ACP --> CLI[Provider CLI]
-  Consumer --> Storage[Storage and credentials]
+  App --> Store[Host storage and credentials]
 ```
 
-## Node.js và môi trường hỗ trợ
+The library does not import Electron, product prompts, or consumer MCP tool names.
 
-- Node.js >= 20
-- CommonJS
-- Chạy được trong Node.js thuần
-- Electron chỉ cần ở consumer adapter; core không import `electron`
-- Windows, macOS, Linux theo khả năng của từng provider CLI
+## Installation
 
-## Provider và capability
-
-| Provider | Trạng thái | Runtime | MCP | Ghi chú |
-|---|---|---|---|---|
-| `opencode` | Implemented, security opt-in | ACP | HTTP khi runtime quảng bá | Mặc định free-only, không paid fallback |
-| `openai-codex` | Implemented, security opt-in | ACP | HTTP khi runtime quảng bá | Chỉ ChatGPT login, không API key |
-| `google-antigravity` | Implemented, security opt-in | ACP | HTTP khi runtime quảng bá | Windows 10 chưa qua decoy test |
-| `fosta` | Implemented, experimental | Responses API | Không hỗ trợ | Cần API key do consumer cung cấp |
-| `anthropic-claude-code` | Policy blocked | Chưa chạy | Không | Không tự mở khóa |
-| `mock-acp` | Test/dev | ACP giả | HTTP | Không phải model thật |
-
-Capability chưa xác minh được ghi `unknown`. Core không tự khai báo supported.
-
-## Cài đặt
-
-Local development:
+Requires Node.js 20 or newer. The package is distributed from this public GitHub repository. It is not published to the npm registry (`private: true`).
 
 ```bash
-npm install ../native-agent-core
+npm install github:trung8356621/native-agent-core#v0.1.1
 ```
 
-GitHub private repository, sau khi máy đã có quyền đọc repo:
+Pin a tag or commit. Installing from the public repository does not require GitHub authentication.
 
-```bash
-npm install github:trung8356621/native-agent-core#v0.1.0
+```json
+{
+  "dependencies": {
+    "@trung8356621/native-agent-core": "github:trung8356621/native-agent-core#v0.1.1"
+  }
+}
 ```
 
-Pin version. Không commit token vào `package.json` hoặc `.npmrc`.
+## Quick start
 
-Rollback: cài lại tag hoặc commit trước đó.
-
-## Quick Start với mock provider
+The mock provider needs no API key and does not call a model.
 
 ```js
 const path = require('node:path');
@@ -103,9 +75,10 @@ async function main() {
     appId: 'example-node',
     provider: 'mock-acp',
     workspace: path.join(__dirname, '.workspace'),
-    mockAgentPath: path.join(__dirname, 'fake-acp-agent.js'),
+    mockAgentPath: path.join(__dirname, 'node_modules', '@trung8356621', 'native-agent-core', 'examples', 'shared', 'fake-acp-agent.js'),
     permissionPolicy: { allowedTools: [], autoAllowTools: false },
   });
+
   const session = await agent.createSession();
   const result = await session.run({
     prompt: 'hello',
@@ -117,109 +90,98 @@ async function main() {
   await session.close();
   await agent.shutdown();
 }
+
+main();
 ```
 
-Xem `examples/node-basic`.
-
-## OpenCode
-
-Consumer truyền `provider: 'opencode'` và đường dẫn CLI qua settings `opencodePath` nếu cần. Core tìm binary, không tự login, không đưa API key của provider khác vào environment. Model catalog lấy từ `configOptions` của runtime, không hard-code.
-
-## Codex
-
-Consumer truyền `provider: 'openai-codex'`. Auth method được hỗ trợ là ChatGPT. Core từ chối API key và gateway. Profile Codex nằm trong `runtimeDir/codex-profile` do consumer chọn.
-
-## Antigravity
-
-Consumer truyền `provider: 'google-antigravity'`. Core tạo environment riêng bằng `prepareAgyEnvironment`. SEO-OPS Desktop giữ `appDataDir = seo-ops-desktop` để không làm mất profile hiện tại.
-
-## API provider
-
-Fosta dùng OpenAI-compatible Responses API. MCP và tool call không được hỗ trợ. Key lấy từ `credentials.get('fosta')`. Test connection chỉ chạy khi consumer gọi, không chạy trong unit test của core.
-
-## Workspace
-
-Mỗi agent có `appId` và `workspace` riêng. Session ACP chạy với `cwd` là workspace đó. Không dùng workspace mặc định của SEO-OPS.
-
-## Session
-
-```js
-const session = await agent.createSession();
-await session.run({ prompt, onEvent, signal });
-await session.close();
-```
-
-Resume: `agent.createSession({ resumeSessionId })`.
-
-## Stream, cancel, resume
-
-`onEvent` nhận event đã chuẩn hóa. `session.cancel()` hoặc `AbortSignal` hủy lượt đang stream. Resume dùng provider session id đã lưu, nếu runtime hỗ trợ.
-
-## MCP
-
-```js
-createAgent({
-  appId: 'rpa',
-  mcpServers: [{ type: 'http', name: 'rpa', url: 'https://example.test/mcp', headers: [] }],
-  permissionPolicy: { allowedTools: ['rpa.observe'], serverNames: ['rpa'], autoAllowTools: false },
-});
-```
-
-Mặc định chỉ HTTP. Stdio bị từ chối trừ khi consumer bật transport đó. Core không hard-code tool SEO-OPS.
-
-## Permission policy
-
-- Tool không nằm trong allowlist: deny
-- Shell, write, delete, move, fetch: deny
-- `autoAllowTools: true`: allow once cho tool đã allowlist
-- Ngược lại: ask consumer
-- Hết thời gian chờ: deny
-
-## Electron
-
-Dùng `createSafeStorageCredentialStore` và truyền `safeStorage` từ main process. Xem `docs/ELECTRON_INTEGRATION.md`.
-
-## Node.js thuần
-
-`createAgent` không cần Electron, BrowserWindow hay `app.getPath`.
-
-## Provider mới
-
-Implement `id`, `kind`, `availability`, `detect`, `connect`. Capability chưa biết để `unknown`. Đăng ký bằng `providers` hoặc `agent.registerProvider`.
-
-## Test
+From a clone of this repository:
 
 ```bash
+npm install
 npm test
-npm run lint
+node examples/node-basic/index.js
+node examples/streaming/index.js
+node examples/cancel/index.js
 ```
 
-Test dùng fake ACP agent. Không gọi provider thật.
+Mock output looks like a streamed local reply and a final status. It is not a provider model response.
 
-## Troubleshooting
+## Provider capability matrix
 
-- `not_installed`: chưa thấy CLI hoặc `@agentclientprotocol/codex-acp`
-- `security_blocked`: cần opt-in đúng finding id của consumer
-- `policy_blocked`: Claude Code vẫn bị chặn
-- `auth_required`: thiếu login hoặc API key
-- MCP HTTP bị từ chối: runtime không quảng bá `mcpCapabilities.http`
+| Provider | Status | Runtime | MCP | Notes |
+|---|---|---|---|---|
+| `opencode` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Free models by default. No paid fallback |
+| `openai-codex` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | ChatGPT login only. API keys are not used |
+| `google-antigravity` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Windows 10 decoy check did not pass |
+| `fosta` | Experimental | Responses API | Not supported | Consumer supplies the API key |
+| `anthropic-claude-code` | Policy blocked | Not started | No | Discovery only |
+| `mock-acp` | Test and demo | Fake ACP | HTTP | Not a real model |
 
-## Versioning
+Unknown capabilities stay `unknown`. The library does not claim a capability it has not verified.
 
-Semver. Bản đầu `0.1.0`. Public API là `createAgent` và các export trong `src/index.js`.
+This project is not affiliated with, endorsed by, or an official partner of OpenAI, Google, Anthropic, OpenCode, or other provider vendors.
 
-## Hạn chế hiện tại
+## Node.js and Electron
 
-- Chưa có retry tự động cho tool mutation
-- Fosta không stream và không resume bền vững
-- Stdio MCP chưa bật mặc định
-- RPA và Zyvavu chưa tích hợp
-- Security gate của ACP provider vẫn giữ nguyên như Desktop
+`createAgent()` runs in plain Node.js. Electron is optional. The host can pass `safeStorage` from the main process through `createSafeStorageCredentialStore`. See [Electron integration](docs/ELECTRON_INTEGRATION.md) and `examples/electron-host`.
+
+## MCP and permissions
+
+```js
+const { createAgent, permission } = require('@trung8356621/native-agent-core');
+
+createAgent({
+  appId: 'example-app',
+  mcpServers: [{ type: 'http', name: 'demo', url: 'https://example.test/mcp', headers: [] }],
+  permissionPolicy: { allowedTools: ['demo.echo'], serverNames: ['demo'], autoAllowTools: false },
+});
+
+permission.decidePermission(
+  { toolCall: { title: 'run_command', kind: 'execute' }, options: [{ optionId: 'r', kind: 'reject_once' }] },
+  { allowedTools: ['demo.echo'], autoAllowTools: true },
+);
+```
+
+Default transport is HTTP. Stdio stays disabled unless the host enables it. Tools outside the allowlist, shell, write, delete, move, and fetch are denied. See `examples/custom-mcp` and `examples/permission`.
+
+## Extraction case study
+
+The runtime started inside a desktop SEO automation app. Provider process management, ACP sessions, MCP wiring, and permission checks lived next to product UI and prompts. Native Agent Core extracts the reusable runtime so another Node.js or Electron app can depend on one implementation.
+
+The SEO application remains a consumer. Its prompts, skills, site data, and business rules are not part of this repository.
+
+## Current limitations
+
+- Early `0.1.x` library for embedding in a host application
+- No automatic retry for mutating tool calls
+- Experimental Responses API provider does not stream or resume durable sessions
+- Stdio MCP is off by default
+- Claude Code remains policy-blocked
+- Provider CLIs, logins, and quotas stay outside this library
+- Other desktop apps are not integrated yet
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Public API](docs/PUBLIC_API.md)
+- [Providers](docs/PROVIDERS.md)
+- [Session lifecycle](docs/SESSION_LIFECYCLE.md)
+- [MCP](docs/MCP_INTEGRATION.md)
+- [Permissions](docs/PERMISSION_POLICY.md)
+- [Storage and credentials](docs/STORAGE_AND_CREDENTIALS.md)
+- [Testing](docs/TESTING.md)
+- [Vietnamese README](README.vi.md)
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Changes should keep the CommonJS API, add mock tests, and avoid real provider calls.
 
 ## Roadmap
 
-- Consumer adapter cho RPA và Zyvavu
-- Stdio MCP khi runtime và policy cho phép
-- Private registry nếu Owner chọn
+- Additional consumer adapters outside this repository
+- Stdio MCP when a runtime and host policy both allow it
+- Stronger type coverage for the public API
 
-Tài liệu chi tiết nằm trong `docs/`.
+## License
+
+MIT. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

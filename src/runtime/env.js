@@ -9,12 +9,11 @@ const BLOCKED_ENV = [
   'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'VERTEX_AI_PROJECT',
   'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY',
   'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN',
-  'SEO_OPS_KEY', 'SEO_OPS_API_KEY',
 ];
 
-function filteredEnv(source = process.env) {
+function filteredEnv(source = process.env, extraBlocked = []) {
   const env = {};
-  const blocked = new Set(BLOCKED_ENV.map((k) => k.toUpperCase()));
+  const blocked = new Set([...BLOCKED_ENV, ...(Array.isArray(extraBlocked) ? extraBlocked : [])].map((k) => String(k).toUpperCase()));
   for (const [key, value] of Object.entries(source)) {
     if (value === undefined) continue;
     if (blocked.has(key.toUpperCase())) continue;

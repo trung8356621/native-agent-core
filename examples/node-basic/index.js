@@ -7,9 +7,8 @@ async function main() {
   const agent = createAgent({
     appId: 'example-node',
     workspace: path.join(__dirname, '.workspace'),
-    includeBuiltinProviders: true,
-    mockAgentPath: path.join(__dirname, '..', '..', 'tests', 'fixtures', 'fake-acp-agent.js'),
     provider: 'mock-acp',
+    mockAgentPath: path.join(__dirname, '..', 'shared', 'fake-acp-agent.js'),
     permissionPolicy: { allowedTools: [], autoAllowTools: false },
   });
   const session = await agent.createSession();
