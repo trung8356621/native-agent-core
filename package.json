@@ -1,0 +1,26 @@
+{
+  "name": "@trung8356621/native-agent-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone Node.js runtime for native agent providers, sessions, MCP registration and permission policy.",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "files": [
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "AGENTS.md",
+    "docs"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "lint": "node scripts/lint.js"
+  },
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "^2.13.0",
+    "@agentclientprotocol/sdk": "2.12.1"
+  }
+}
