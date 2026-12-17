@@ -35,7 +35,9 @@ class PermissionConfigError extends Error {
 /**
  * @param {object} options
  * @param {string} options.appId
- * @param {string} [options.userId='default']
+ * @param {string|(() => string|null)} [options.userId='default'] user the saved decisions belong to. A function is
+ *   called on every decision (the signed-in user can change); when it returns nothing, saved decisions are neither
+ *   used nor created.
  * @param {'restricted'|'skill-porting'|'standard'} [options.profile='restricted']
  * @param {Array<{effect:'allow'|'exclude', operations:string[]|'*', resources?:string[]}>} [options.rules]
  * @param {object} [options.exclusions] extra sensitive patterns ({ names, prefixes, extensions, directories, paths, match })
@@ -53,7 +55,7 @@ class PermissionEngine extends EventEmitter {
     super();
     if (!options.appId || typeof options.appId !== 'string') throw new PermissionConfigError('appId is required');
     this.appId = options.appId;
-    this.userId = typeof options.userId === 'string' && options.userId ? options.userId : 'default';
+    this.userSource = typeof options.userId === 'function' ? options.userId : (typeof options.userId === 'string' && options.userId ? options.userId : 'default');
     this.profile = getProfile(options.profile || 'restricted');
     this.platform = options.platform || process.platform;
     this.realpath = options.realpath;
@@ -187,7 +189,7 @@ class PermissionEngine extends EventEmitter {
       const key = this.resourceKey(r);
       if (stored.some((s) => s.effect === 'exclude' && s.operation === request.operation && s.resource === key)) return reject(LAYERS.EXCLUSION, 'excluded by a saved decision', { scope: SCOPES.PERSISTENT });
       const grants = ctx.sessionId ? this.sessionGrants.get(ctx.sessionId) : null;
-      if (grants && grants.get(`${request.operation}|${key}`) === 'exclude') return reject(LAYERS.EXCLUSION, 'excluded for this session', { scope: SCOPES.SESSION });
+      if (grants && grants.get(this.grantKey(request.operation, key)) === 'exclude') return reject(LAYERS.EXCLUSION, 'excluded for this session', { scope: SCOPES.SESSION });
     }
 
     // 4. Allow rules: every resource must be covered.
@@ -196,7 +198,7 @@ class PermissionEngine extends EventEmitter {
       const key = this.resourceKey(r);
       if (this.profile.allowsPersistentRules && stored.some((s) => s.effect === 'allow' && s.operation === request.operation && s.resource === key)) return SCOPES.PERSISTENT;
       const grants = ctx.sessionId ? this.sessionGrants.get(ctx.sessionId) : null;
-      if (grants && grants.get(`${request.operation}|${key}`) === 'allow') return SCOPES.SESSION;
+      if (grants && grants.get(this.grantKey(request.operation, key)) === 'allow') return SCOPES.SESSION;
       return null;
     });
     if (covered.every(Boolean)) {
@@ -233,7 +235,7 @@ class PermissionEngine extends EventEmitter {
         toolCallId: request.toolCallId, toolName: request.toolName, title: request.title, operation: request.operation,
         resources: request.resources.map((r) => Object.freeze({ type: r.type, value: r.value })), reason: request.reason,
         sessionId: ctx.sessionId || null,
-        scopes: this.profile.allowsPersistentRules ? [SCOPES.ONCE, SCOPES.SESSION, SCOPES.PERSISTENT] : [SCOPES.ONCE, SCOPES.SESSION],
+        scopes: this.profile.allowsPersistentRules && this.userId ? [SCOPES.ONCE, SCOPES.SESSION, SCOPES.PERSISTENT] : [SCOPES.ONCE, SCOPES.SESSION],
       });
       const pending = Promise.resolve().then(() => callback(view, { sessionId: ctx.sessionId || null, signal: ctx.signal || null }));
       const guards = [new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); if (timer.unref) timer.unref(); })];
@@ -251,13 +253,26 @@ class PermissionEngine extends EventEmitter {
     }
   }
 
+  /** Current user for saved and session decisions, or null when none is signed in. */
+  get userId() {
+    if (typeof this.userSource !== 'function') return this.userSource;
+    try {
+      const v = this.userSource();
+      return typeof v === 'string' && v ? v : null;
+    } catch {
+      return null;
+    }
+  }
+
+  grantKey(operation, key) { return `${this.userId || '-'}|${operation}|${key}`; }
+
   parseAnswer(raw) {
     const value = typeof raw === 'string' ? { decision: raw } : raw;
     if (!value || typeof value !== 'object') return null;
     const decision = value.decision === 'allow' ? 'allow' : (value.decision === 'deny' || value.decision === 'reject' || value.decision === 'exclude' ? 'deny' : null);
     if (!decision) return null;
     let scope = [SCOPES.ONCE, SCOPES.SESSION, SCOPES.PERSISTENT].includes(value.scope) ? value.scope : SCOPES.ONCE;
-    if (scope === SCOPES.PERSISTENT && !this.profile.allowsPersistentRules) scope = SCOPES.SESSION;
+    if (scope === SCOPES.PERSISTENT && (!this.profile.allowsPersistentRules || !this.userId)) scope = SCOPES.SESSION;
     return { decision, scope };
   }
 
@@ -266,10 +281,12 @@ class PermissionEngine extends EventEmitter {
       const key = this.resourceKey(r);
       if (scope === SCOPES.SESSION && ctx.sessionId) {
         if (!this.sessionGrants.has(ctx.sessionId)) this.sessionGrants.set(ctx.sessionId, new Map());
-        this.sessionGrants.get(ctx.sessionId).set(`${request.operation}|${key}`, effect);
+        this.sessionGrants.get(ctx.sessionId).set(this.grantKey(request.operation, key), effect);
       } else if (scope === SCOPES.PERSISTENT) {
+        const userId = this.userId;
+        if (!userId) continue; // nobody signed in: nothing is saved
         try {
-          Promise.resolve(this.store.add({ appId: this.appId, userId: this.userId, operation: request.operation, resourceType: r.type, resource: key, effect })).catch(() => {});
+          Promise.resolve(this.store.add({ appId: this.appId, userId, operation: request.operation, resourceType: r.type, resource: key, effect })).catch(() => {});
         } catch { /* a store failure must not turn into an allow */ }
       }
     }
@@ -277,8 +294,10 @@ class PermissionEngine extends EventEmitter {
 
   async storedRules() {
     try {
-      const list = await this.store.list({ appId: this.appId, userId: this.userId });
-      return Array.isArray(list) ? list.filter((r) => r && r.appId === this.appId && r.userId === this.userId) : [];
+      const userId = this.userId;
+      if (!userId) return [];
+      const list = await this.store.list({ appId: this.appId, userId });
+      return Array.isArray(list) ? list.filter((r) => r && r.appId === this.appId && r.userId === userId) : [];
     } catch {
       return [];
     }
