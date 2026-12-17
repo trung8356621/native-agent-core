@@ -18,6 +18,7 @@ const { collectEmbeddedInputs, EMBEDDED_NOTE } = require('./acp/embedded-inputs'
 const { createSafeStorageCredentialStore } = require('./electron/safe-storage');
 const { EVENT_TYPES } = require('./session/events');
 const skills = require('./skills');
+const security = require('./security');
 
 module.exports = {
   createAgent,
@@ -46,6 +47,15 @@ module.exports = {
   collectEmbeddedInputs,
   EMBEDDED_NOTE,
   createSafeStorageCredentialStore,
+  // Permission engine and execution profiles (0.2.0)
+  security,
+  createPermissionEngine: security.createPermissionEngine,
+  createMemoryRuleStore: security.createMemoryRuleStore,
+  createJsonFileRuleStore: security.createJsonFileRuleStore,
+  describeSecurityProfile: security.describeSecurityProfile,
+  PROFILES: security.PROFILES,
+  OPERATIONS: security.OPERATIONS,
+  ToolMonitor: security.ToolMonitor,
   // Skill Engine (0.2.0, optional)
   skills,
   createSkillManager: skills.createSkillManager,

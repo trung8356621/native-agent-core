@@ -291,7 +291,7 @@ class AcpConnection extends EventEmitter {
     if (p.timer) clearTimeout(p.timer);
     const optionId = allow ? p.allowOptionId : p.rejectOptionId;
     p.resolve(optionId ? { outcome: { outcome: 'selected', optionId } } : { outcome: { outcome: 'cancelled' } });
-    this.emitSession(p.sessionId, { type: allow ? 'tool.allowed' : 'tool.blocked', tool: p.tool, title: p.title, by: 'user', ...(allow ? {} : { reason: 'user', reasonText: BLOCK_REASONS.user }) });
+    this.emitSession(p.sessionId, { type: allow && optionId ? 'tool.allowed' : 'tool.blocked', toolCallId: p.toolCallId || null, tool: p.tool, title: p.title, by: 'user', ...(allow && optionId ? {} : { reason: 'user', reasonText: BLOCK_REASONS.user }) });
     return true;
   }
 
@@ -342,14 +342,14 @@ class AcpConnection extends EventEmitter {
         break;
       case 'tool_call':
         this.trace({ event: 'tool_call', title: u.title, kind: u.kind, status: u.status });
-        this.emitSession(sessionId, { type: 'tool.started', toolCallId: u.toolCallId, title: u.title, kind: u.kind || 'other', status: u.status || 'pending', request: requestSummary(u) });
+        this.emitSession(sessionId, { type: 'tool.started', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, title: u.title, kind: u.kind || 'other', status: u.status || 'pending', request: requestSummary(u) });
         break;
       case 'tool_call_update':
         if (u.status) this.trace({ event: 'tool_call_update', toolCallId: u.toolCallId || null, status: u.status });
         if (u.status === 'completed' || u.status === 'failed') {
-          this.emitSession(sessionId, { type: 'tool.completed', toolCallId: u.toolCallId, status: u.status, title: u.title || null });
+          this.emitSession(sessionId, { type: 'tool.completed', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, status: u.status, title: u.title || null });
         } else if (u.status) {
-          this.emitSession(sessionId, { type: 'tool.updated', toolCallId: u.toolCallId, status: u.status, title: u.title || null });
+          this.emitSession(sessionId, { type: 'tool.updated', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, status: u.status, title: u.title || null });
         }
         break;
       case 'plan':
@@ -373,42 +373,47 @@ class AcpConnection extends EventEmitter {
     const toolCall = params.toolCall || {};
     const title = typeof toolCall.title === 'string' ? toolCall.title : (toolCall.toolCallId || 'tool');
     const policyState = this.policy() || {};
-    const { decision, tool, optionId } = this.decidePermission(params, policyState);
+    const toolCallId = typeof toolCall.toolCallId === 'string' ? toolCall.toolCallId : null;
+    // Secured profiles never go through a consumer plugin: the mode decides (reject_all / delegate).
+    const secured = policyState.mode === 'reject_all' || policyState.mode === 'delegate';
+    const decide = secured ? defaultDecidePermission : this.decidePermission;
+    const { decision, tool, optionId } = decide(params, policyState);
     this.trace({ event: 'permission', decision, tool, toolCall: { title: toolCall.title, kind: toolCall.kind, name: toolCall.name, rawInputKeys: toolCall.rawInput && typeof toolCall.rawInput === 'object' ? Object.keys(toolCall.rawInput) : null }, optionKinds: (params.options || []).map((o) => o.kind) });
     const reject = { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
     const session = this.sessions.get(params.sessionId);
-    const guard = this.permissionGuard ? this.permissionGuard(tool, toolCall, session, policyState) : null;
+    const guard = this.permissionGuard && !secured ? this.permissionGuard(tool, toolCall, session, policyState) : null;
     if (decision === 'allow' && guard) {
-      this.emitSession(params.sessionId, { type: 'tool.blocked', tool, title, kind: toolCall.kind || null, by: guard.by || 'policy', reason: guard.reason || null });
+      this.emitSession(params.sessionId, { type: 'tool.blocked', toolCallId, tool, title, name: toolCall.name || null, kind: toolCall.kind || null, by: guard.by || 'policy', reason: guard.reason || null });
       return reject;
     }
     if (decision === 'reject') {
-      this.emitSession(params.sessionId, { type: 'tool.blocked', tool: null, title, kind: toolCall.kind || null, by: 'policy' });
+      this.emitSession(params.sessionId, { type: 'tool.blocked', toolCallId, tool: null, title, name: toolCall.name || null, kind: toolCall.kind || null, by: 'policy', ...(secured ? { request: sanitizeRequest(params) } : {}) });
       return reject;
     }
     if (decision === 'allow') {
       if (session) session.seenReadCalls.add(readFingerprint(tool, toolCall));
-      this.emitSession(params.sessionId, { type: 'tool.allowed', tool, title, by: 'policy' });
+      this.emitSession(params.sessionId, { type: 'tool.allowed', toolCallId, tool, title, by: 'policy' });
       return { outcome: { outcome: 'selected', optionId } };
     }
     const options = Array.isArray(params.options) ? params.options : [];
     const allowOptionId = (options.find((o) => o.kind === 'allow_once') || {}).optionId || null;
-    const rejectOptionId = (options.find((o) => o.kind === 'reject_once') || options.find((o) => o.kind === 'reject_always') || {}).optionId || null;
+    // Never reject_always: a persistent provider-side decision is never selected.
+    const rejectOptionId = (options.find((o) => o.kind === 'reject_once') || {}).optionId || null;
     const requestKey = `perm-${++this.permissionSeq}`;
     const timeoutMs = this.permissionTimeoutMs || Number(policyState.permissionTimeoutMs) || 0;
     return new Promise((resolve) => {
-      const pending = { resolve, sessionId: params.sessionId, tool, title, allowOptionId, rejectOptionId, timer: null };
+      const pending = { resolve, sessionId: params.sessionId, toolCallId, tool, title, allowOptionId, rejectOptionId, timer: null };
       if (timeoutMs > 0) {
         pending.timer = setTimeout(() => {
           if (!this.pendingPermissions.has(requestKey)) return;
           this.pendingPermissions.delete(requestKey);
           resolve(rejectOptionId ? { outcome: { outcome: 'selected', optionId: rejectOptionId } } : { outcome: { outcome: 'cancelled' } });
-          this.emitSession(params.sessionId, { type: 'tool.blocked', tool, title, by: 'timeout', reason: 'permission_timeout' });
+          this.emitSession(params.sessionId, { type: 'tool.blocked', toolCallId, tool, title, by: 'timeout', reason: 'permission_timeout' });
         }, timeoutMs);
         if (pending.timer.unref) pending.timer.unref();
       }
       this.pendingPermissions.set(requestKey, pending);
-      this.emitSession(params.sessionId, { type: 'approval.required', requestKey, tool, title });
+      this.emitSession(params.sessionId, { type: 'approval.required', requestKey, toolCallId, tool, title, ...(secured ? { request: sanitizeRequest(params) } : {}) });
     });
   }
 
@@ -419,6 +424,40 @@ class AcpConnection extends EventEmitter {
     }
     this.pendingPermissions.clear();
   }
+}
+
+/**
+ * Copy of a permission request for the host permission engine: tool identity, kind, locations and
+ * arguments (strings truncated, credential-like keys dropped). Never includes provider options ids.
+ */
+function sanitizeRequest(params) {
+  const tc = (params && params.toolCall) || {};
+  const clean = (v, depth = 0) => {
+    if (depth > 4) return null;
+    if (typeof v === 'string') return v.slice(0, 4000);
+    if (Array.isArray(v)) return v.slice(0, 50).map((x) => clean(x, depth + 1));
+    if (v && typeof v === 'object') {
+      const out = {};
+      for (const [k, x] of Object.entries(v).slice(0, 40)) {
+        if (/authorization|token|secret|password|api[_-]?key|cookie/i.test(k)) continue;
+        out[k] = clean(x, depth + 1);
+      }
+      return out;
+    }
+    return v;
+  };
+  return {
+    toolCall: {
+      toolCallId: typeof tc.toolCallId === 'string' ? tc.toolCallId : null,
+      name: typeof tc.name === 'string' ? tc.name : null,
+      title: typeof tc.title === 'string' ? tc.title.slice(0, 500) : null,
+      kind: typeof tc.kind === 'string' ? tc.kind : null,
+      locations: Array.isArray(tc.locations) ? tc.locations.slice(0, 50).map((l) => ({ path: l && typeof l.path === 'string' ? l.path : null })) : [],
+      rawInput: clean(tc.rawInput),
+      content: Array.isArray(tc.content) ? tc.content.filter((c) => c && c.type === 'diff').slice(0, 20).map((c) => ({ type: 'diff', path: typeof c.path === 'string' ? c.path : null })) : [],
+    },
+    options: Array.isArray(params && params.options) ? params.options.map((o) => ({ kind: o && o.kind })) : [],
+  };
 }
 
 function readFingerprint(tool, toolCall) {
@@ -486,4 +525,4 @@ function classify(err) {
   return new ProviderError('provider_error', message);
 }
 
-module.exports = { AcpConnection, ProviderError, classify, ACP_PROTOCOL_VERSION, readFingerprint, requestSummary, toolArgs, BLOCK_REASONS };
+module.exports = { AcpConnection, ProviderError, classify, ACP_PROTOCOL_VERSION, readFingerprint, requestSummary, sanitizeRequest, toolArgs, BLOCK_REASONS };
