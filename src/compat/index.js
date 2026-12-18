@@ -12,7 +12,7 @@ const CONTRACT_CLASSES = ['NativeAgent', 'ProviderAuthManager', 'SecuredConnecti
 /** Constant collections whose values are part of the contract (values may only be added). */
 const CONTRACT_CONSTANTS = [
   'SESSION_STATES', 'EVENT_TYPES', 'AUTH_EVENTS', 'ERROR_CODES', 'INSTALLATION', 'AUTHENTICATION', 'AVAILABILITY',
-  'SECURITY', 'AUTH_SCOPE', 'LOGOUT_SCOPE', 'SUPPORT', 'OPERATIONS', 'STATUS',
+  'SECURITY', 'AUTH_SCOPE', 'LOGOUT_SCOPE', 'SUPPORT', 'OPERATIONS', 'STATUS', 'RUN_OUTCOMES', 'BUDGET_KEYS',
 ];
 /** Deep module paths that existing consumers import directly; kept working for the whole 0.x line. */
 const LEGACY_DEEP_PATHS = [

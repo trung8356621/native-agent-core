@@ -133,6 +133,7 @@ class PermissionEngine extends EventEmitter {
    * @param {AbortSignal} [ctx.signal]
    * @param {(request) => string|null} [ctx.providerRestriction] Layer A check; returns a reason to reject
    * @param {Function} [ctx.onRequest] host callback for this call when the engine has none of its own
+   * @param {string} [ctx.externalRunId] host run id, copied onto audit events and the callback's request view
    * @returns {Promise<{decision:'allow'|'reject', layer:string, reason:string, scope:string|null, protected:boolean}>}
    */
   async evaluate(request, ctx = {}) {
@@ -142,6 +143,7 @@ class PermissionEngine extends EventEmitter {
       toolCallId: request && request.toolCallId, toolName: request && request.toolName, operation: request && request.operation,
       resources: ((request && request.resources) || []).map((r) => ({ type: r.type, value: r.value })),
       decision: result.decision, layer: result.layer, reason: result.reason, scope: result.scope,
+      ...runIdOf(ctx),
     }));
     return result;
   }
@@ -230,6 +232,7 @@ class PermissionEngine extends EventEmitter {
     this.emit('event', securityEvent('permission.requested', {
       appId: this.appId, sessionId: ctx.sessionId || null, toolCallId: request.toolCallId, operation: request.operation,
       resources: request.resources.map((r) => ({ type: r.type, value: r.value })),
+      ...runIdOf(ctx),
     }));
     const timeoutMs = Number(ctx.timeoutMs) > 0 ? Number(ctx.timeoutMs) : this.timeoutMs;
     let timer = null;
@@ -239,9 +242,10 @@ class PermissionEngine extends EventEmitter {
         toolCallId: request.toolCallId, toolName: request.toolName, title: request.title, operation: request.operation,
         resources: request.resources.map((r) => Object.freeze({ type: r.type, value: r.value })), reason: request.reason,
         sessionId: ctx.sessionId || null,
+        ...runIdOf(ctx),
         scopes: this.profile.allowsPersistentRules && this.userId ? [SCOPES.ONCE, SCOPES.SESSION, SCOPES.PERSISTENT] : [SCOPES.ONCE, SCOPES.SESSION],
       });
-      const pending = Promise.resolve().then(() => ctx.signal && ctx.signal.aborted ? null : callback(view, { sessionId: ctx.sessionId || null, signal: ctx.signal || null }));
+      const pending = Promise.resolve().then(() => ctx.signal && ctx.signal.aborted ? null : callback(view, { sessionId: ctx.sessionId || null, signal: ctx.signal || null, ...runIdOf(ctx) }));
       const guards = [new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); if (timer.unref) timer.unref(); })];
       if (ctx.signal) {
         if (ctx.signal.aborted) return null;
@@ -325,6 +329,11 @@ class PermissionEngine extends EventEmitter {
       rules: this.rules.map((r) => ({ effect: r.effect, operations: [...r.operations], resources: r.resources.length, source: r.source })),
     };
   }
+}
+
+/** The externalRunId of an evaluation context, as an object to spread (empty when absent). */
+function runIdOf(ctx) {
+  return ctx && typeof ctx.externalRunId === 'string' && ctx.externalRunId ? { externalRunId: ctx.externalRunId } : {};
 }
 
 module.exports = { createPermissionEngine, PermissionEngine, PermissionConfigError, DECISIONS, SCOPES, LAYERS };

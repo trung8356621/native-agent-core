@@ -20,6 +20,7 @@ const { securityEvent } = require('../security/events');
 const { createProviderAuth } = require('../auth/manager');
 const { buildBuiltinAuthAdapters } = require('../auth');
 const { codeOf } = require('../auth/errors');
+const { BudgetTracker, normalizeBudget, normalizeRunId, classifyOutcome } = require('./run-control');
 
 const SESSION_STATES = Object.freeze([
   'created', 'initializing', 'ready', 'running', 'waiting_permission',
@@ -233,9 +234,13 @@ class NativeAgent extends EventEmitter {
    * @param {'standard'|'restricted'|'skill-porting'} [opts.profile] defaults to the agent profile
    * @param {string} [opts.workspace] restricted profile: directory the provider works in (default: agent workspace)
    * @param {boolean} [opts.background] unknown permission requests are rejected without asking
+   * @param {string} [opts.externalRunId] host run id copied onto events, audit events and outcomes
+   * @param {object} [opts.budget] optional limits for all turns of the session (see BUDGET_KEYS)
    */
-  async createSession({ providerId = this.defaultProviderId, resumeSessionId = null, profile = this.profile, workspace = null, background = false } = {}) {
+  async createSession({ providerId = this.defaultProviderId, resumeSessionId = null, profile = this.profile, workspace = null, background = false, externalRunId = null, budget = null } = {}) {
     this.assertOpen();
+    const runId = normalizeRunId(externalRunId);
+    const limits = normalizeBudget(budget);
     const provider = this.requireProvider(providerId);
     const prof = getProfile(profile);
     const availability = await provider.availability();
@@ -256,7 +261,7 @@ class NativeAgent extends EventEmitter {
       if (resumeSessionId) throw tagged('unsupported', 'Secured sessions cannot resume provider sessions.');
       if (prof.id === 'skill-porting' && this.mcp.list().length) throw tagged('security_blocked', 'The skill-porting profile does not allow MCP servers.');
     }
-    const session = new AgentSession(this, provider, { resumeSessionId, profile: prof.id, workspace, background });
+    const session = new AgentSession(this, provider, { resumeSessionId, profile: prof.id, workspace, background, externalRunId: runId, budget: limits });
     this.sessions.set(session.id, session);
     this.publish(session, 'session.created', { state: session.state });
     await session.initialize();
@@ -312,6 +317,8 @@ class NativeAgent extends EventEmitter {
       providerId: session && session.provider.id,
       correlationId: session && session.correlationId,
     }, type, payload);
+    const runId = session && session.activeRunId;
+    if (runId && event.externalRunId === undefined) event.externalRunId = runId;
     this.emit('event', event);
     if (session) session.emit('event', event);
     return event;
@@ -319,7 +326,7 @@ class NativeAgent extends EventEmitter {
 }
 
 class AgentSession extends EventEmitter {
-  constructor(agent, provider, { resumeSessionId = null, profile = 'standard', workspace = null, background = false } = {}) {
+  constructor(agent, provider, { resumeSessionId = null, profile = 'standard', workspace = null, background = false, externalRunId = null, budget = null } = {}) {
     super();
     this.agent = agent;
     this.provider = provider;
@@ -340,6 +347,21 @@ class AgentSession extends EventEmitter {
     this.verification = null;
     this.turnGuard = null;
     this.ownConnection = false;
+    this.externalRunId = externalRunId || null;
+    this.budget = new BudgetTracker(budget || null);
+    this.turnCtl = null;
+    this.providerExited = false;
+    this.approvalCalls = new Map();
+  }
+
+  /** The externalRunId of the running turn, or the session's default. */
+  get activeRunId() {
+    return (this.turnCtl && this.turnCtl.externalRunId) || this.externalRunId || null;
+  }
+
+  /** Budget counters and limits of this session (all turns). */
+  budgetStatus() {
+    return this.budget.status();
   }
 
   /** Machine-readable security state of this session. */
@@ -354,7 +376,8 @@ class AgentSession extends EventEmitter {
   }
 
   securityEvent(type, data = {}) {
-    const event = securityEvent(type, { profile: this.profile, provider: this.provider.id, ...data });
+    const runId = this.activeRunId;
+    const event = securityEvent(type, { profile: this.profile, provider: this.provider.id, ...(runId ? { externalRunId: runId } : {}), ...data });
     this.agent.publish(this, 'security', { security: event });
     return event;
   }
@@ -477,6 +500,7 @@ class AgentSession extends EventEmitter {
         if (this.running && !this.turnGuard?.halted) this.cancel();
         return;
       }
+      if (this.trackRun(event) === false) return;
       if (this.secured && this.onSecuredEvent(event) === false) return;
       const mapped = normalizeProviderEvent(event);
       if (event.type === 'approval.required') this.state = 'waiting_permission';
@@ -484,7 +508,79 @@ class AgentSession extends EventEmitter {
       this.agent.publish(this, mapped.type, { sourceType: mapped.sourceType, event });
     };
     this.conn.on('session-event', this.onProviderEvent);
+    this.onConnExit = () => {
+      this.providerExited = true;
+      if (this.turnCtl) this.turnCtl.disconnected = true;
+    };
+    this.conn.on('exit', this.onConnExit);
     this.listenersBound = true;
+  }
+
+  /**
+   * Budget counters and run bookkeeping for one provider event. Returns false when the event is consumed
+   * (a permission request refused because the tool-call budget is spent).
+   */
+  trackRun(event) {
+    const ctl = this.turnCtl;
+    const budget = this.budget;
+    switch (event.type) {
+      case 'tool.started': {
+        const hit = budget.toolCall(event.toolCallId);
+        if (hit && ctl) this.stopForBudget(hit);
+        return true;
+      }
+      case 'approval.required': {
+        if (event.requestKey && event.toolCallId) this.approvalCalls.set(event.requestKey, event.toolCallId);
+        const hit = budget.toolCall(event.toolCallId) || (ctl && ctl.cancelReason === 'budget' ? budget.exceeded : null);
+        if (!hit) return true;
+        budget.rejected(event.toolCallId);
+        if (this.turnGuard && event.toolCallId) this.turnGuard.monitor.onPermission({ toolCallId: event.toolCallId, decision: 'reject' });
+        try { this.conn.resolvePermission(event.requestKey, false); } catch { /* provider gone */ }
+        if (ctl) this.stopForBudget(hit);
+        return false;
+      }
+      case 'tool.blocked':
+        // 'user' blocks echo a decision already counted where it was made (engine or resolvePermission).
+        budget.rejected(event.toolCallId);
+        if (ctl && event.by !== 'user') ctl.denied += 1;
+        return true;
+      case 'tool.completed': {
+        const sec = this.provider.security;
+        if (event.status === 'failed' && this.secured && sec && typeof sec.providerRejected === 'function' && sec.providerRejected(event)) {
+          budget.rejected(event.toolCallId);
+          if (ctl) ctl.denied += 1;
+          return true;
+        }
+        const hit = budget.toolResult(event.toolCallId, event.status);
+        if (hit && ctl) this.stopForBudget(hit);
+        return true;
+      }
+      case 'usage.turn':
+        budget.addUsage(event.usage);
+        return true;
+      default:
+        return true;
+    }
+  }
+
+  /** Resolves true once the provider process has exited, or false after `ms`. */
+  waitForExit(ms) {
+    if (this.providerExited || !this.conn) return Promise.resolve(this.providerExited);
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); this.conn.off('exit', done); resolve(this.providerExited); };
+      const timer = setTimeout(done, ms);
+      this.conn.once('exit', done);
+    });
+  }
+
+  /** Cancels the running turn because a budget limit was reached. */
+  stopForBudget(exceeded) {
+    const ctl = this.turnCtl;
+    if (!ctl || ctl.cancelReason) return;
+    ctl.cancelReason = 'budget';
+    ctl.budgetHit = exceeded;
+    this.agent.publish(this, 'budget.exceeded', { budget: { ...exceeded } });
+    try { this.cancel(); } catch { /* already stopping */ }
   }
 
   /**
@@ -538,6 +634,7 @@ class AgentSession extends EventEmitter {
         background: this.background,
         signal: guard ? guard.abort.signal : null,
         providerRestriction: this.provider.security.restriction,
+        ...(this.activeRunId ? { externalRunId: this.activeRunId } : {}),
       });
       if (result.decision === 'allow' && guard && [OPERATIONS.FILE_WRITE, OPERATIONS.FILE_EDIT, OPERATIONS.FILE_DELETE].includes(request.operation)) {
         for (const r of request.resources) if (r.type === 'path') guard.allowedPaths.push(r.value);
@@ -547,16 +644,71 @@ class AgentSession extends EventEmitter {
     }
     const allow = result.decision === 'allow' && guard === this.turnGuard && !guard.abort.signal.aborted && this.sessionUser === this.engine.userId;
     if (guard && event.toolCallId) guard.monitor.onPermission({ toolCallId: event.toolCallId, decision: allow ? 'allow' : 'reject' });
+    if (!allow) {
+      this.budget.rejected(event.toolCallId);
+      if (this.turnCtl) this.turnCtl.denied += 1;
+    }
     try { this.conn.resolvePermission(event.requestKey, allow); } catch { /* provider gone */ }
   }
 
   async run(args = {}) {
     if (this.closing || this.state === 'closed') throw tagged('offline', 'Session closed.');
-    if (this.turnGuard || this.auditing) throw tagged('busy', 'Turn in progress.');
+    if (this.turnGuard || this.auditing || this.running) throw tagged('busy', 'Turn in progress.');
     if (this.secured && this.engine.userId !== this.sessionUser) throw tagged('permission_denied', 'Recreate this session after switching accounts.');
-    if (!this.secured) return this.runTurn(args);
-    this.auditing = true;
-    try { return await this.#runSecured(args); } finally { this.auditing = false; }
+    const externalRunId = args.externalRunId === undefined || args.externalRunId === null ? this.externalRunId : normalizeRunId(args.externalRunId);
+    const ctl = { externalRunId, cancelReason: null, budgetHit: null, denied: 0, disconnected: this.providerExited, turnId: null };
+    this.turnCtl = ctl;
+    // Events of a run refused before it starts must not carry the previous turn's ids.
+    this.turnId = null;
+    this.correlationId = null;
+    let timer = null;
+    const finish = (value) => {
+      const o = classifyOutcome(value, {
+        externalRunId: ctl.externalRunId, turnId: ctl.turnId, denied: ctl.denied, cancelReason: ctl.cancelReason,
+        disconnected: ctl.disconnected || this.providerExited, budget: ctl.budgetHit ? { ...ctl.budgetHit } : null,
+      });
+      const event = this.agent.publish(this, 'turn.outcome', { outcome: o, budget: this.budget.active ? this.budget.status() : null });
+      // The turn's own onEvent listener is detached when the turn ends; deliver the outcome to it as well.
+      if (typeof args.onEvent === 'function') { try { args.onEvent(event); } catch { /* host listener */ } }
+      return o;
+    };
+    try {
+      this.budget.start();
+      const pre = this.budget.beforeTurn();
+      if (pre) {
+        ctl.cancelReason = 'budget';
+        ctl.budgetHit = pre;
+        this.agent.publish(this, 'budget.exceeded', { budget: { ...pre } });
+        throw tagged('budget_exceeded', `Budget limit ${pre.limit} reached (${pre.value} of ${pre.max}).`);
+      }
+      const remaining = this.budget.remainingMs();
+      if (remaining !== null) {
+        timer = setTimeout(() => this.stopForBudget(this.budget.mark('maxDurationMs', this.budget.elapsedMs(), this.budget.limit('maxDurationMs'))), remaining);
+      }
+      let result;
+      if (!this.secured) result = await this.runTurn(args);
+      else {
+        this.auditing = true;
+        try { result = await this.#runSecured(args); } finally { this.auditing = false; }
+      }
+      result.outcome = finish(result);
+      if (result.outcome.status === 'completed') this.budget.turnSucceeded();
+      if (this.budget.active) result.budget = this.budget.status();
+      return result;
+    } catch (err) {
+      if (err && typeof err === 'object') {
+        // The provider's streams may close before its process reports the exit: wait briefly for that evidence.
+        if (ctl.turnId && codeOf(err) === 'offline' && !this.providerExited) await this.waitForExit(500);
+        const o = finish(err);
+        if (ctl.turnId && ['error', 'timeout', 'provider_disconnected'].includes(o.status)) this.budget.error();
+        if (!err.outcome) { try { err.outcome = o; } catch { /* frozen error */ } }
+        if (this.budget.active && !err.budget) { try { err.budget = this.budget.status(); } catch { /* frozen error */ } }
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (this.turnCtl === ctl) this.turnCtl = null;
+    }
   }
 
   async #runSecured(args) {
@@ -663,6 +815,8 @@ class AgentSession extends EventEmitter {
     this.state = 'running';
     this.turnId = crypto.randomUUID();
     this.correlationId = this.turnId;
+    this.budget.turnStarted();
+    if (this.turnCtl) this.turnCtl.turnId = this.turnId;
     const chunks = [];
     const forward = (event) => {
       if (event.sessionId !== this.id) return;
@@ -713,6 +867,7 @@ class AgentSession extends EventEmitter {
   }
 
   cancel() {
+    if (this.turnCtl && !this.turnCtl.cancelReason) this.turnCtl.cancelReason = 'host';
     if (this.turnGuard) {
       this.turnGuard.halted = true;
       this.turnGuard.abort.abort();
@@ -723,6 +878,11 @@ class AgentSession extends EventEmitter {
 
   resolvePermission(requestKey, allow) {
     if (this.secured || this.closing || !this.conn) return false;
+    if (!allow) {
+      this.budget.rejected(this.approvalCalls.get(requestKey));
+      if (this.turnCtl) this.turnCtl.denied += 1;
+    }
+    this.approvalCalls.delete(requestKey);
     return this.conn.resolvePermission(requestKey, allow);
   }
 
@@ -731,6 +891,7 @@ class AgentSession extends EventEmitter {
     this.closing = Promise.resolve().then(async () => {
       if (this.running || this.turnGuard) this.cancel();
       if (this.conn && this.onProviderEvent) this.conn.off('session-event', this.onProviderEvent);
+      if (this.conn && this.onConnExit) this.conn.off('exit', this.onConnExit);
       this.listenersBound = false;
       if (this.secured) await this.disposeJob('session_closed').catch(() => {});
       this.state = 'closed';

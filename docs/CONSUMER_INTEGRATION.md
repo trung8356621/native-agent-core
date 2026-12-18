@@ -60,10 +60,10 @@ const engine = nac.createPermissionEngine({
 const agent = nac.createAgent({
   appId: 'my-app', provider: 'google-antigravity', workspace, permissions: engine,
   mcpServers: [{ type: 'http', name: 'my-tools', url: 'http://127.0.0.1:7777/mcp' }],
-  appTools: { browser_snapshot: 'browser.snapshot' },   // MCP tool name → your capability id (operation 'app')
+  appTools: { 'my-tools/browser_snapshot': 'browser.snapshot' },   // "server/tool" → your capability id (operation 'app')
 });
-const session = await agent.createSession({ profile: 'restricted' });
-const turn = await session.run({ prompt, onEvent, signal, timeoutMs: 120000 });
+const session = await agent.createSession({ profile: 'restricted', externalRunId: jobId, budget: { maxTurns: 5, maxToolCalls: 40 } });
+const turn = await session.run({ prompt, onEvent, signal, timeoutMs: 120000 });   // turn.outcome.status
 ```
 
 - Default is deny. A tool request reaches `onRequest` only after provider restriction, profile and mandatory
@@ -71,7 +71,10 @@ const turn = await session.run({ prompt, onEvent, signal, timeoutMs: 120000 });
 - Declare your own capabilities with `createCapabilityRegistry([{ id, description, permissions, satisfies }])`
   and match imported skills against them with `skills.resolveCapabilities()`. Agent-proposed mappings to
   mutating capabilities are flagged for review, never accepted silently.
-- `session.cancel()` or an `AbortSignal` ends a turn with status `cancelled`.
+- `session.cancel()` or an `AbortSignal` ends a turn with status `cancelled`. Work already dispatched to
+  your MCP server is yours to stop: pass the same signal to its handler.
+- Key `appTools` by `server/tool`. With more than one MCP server, bare tool names no longer map to a capability.
+- `externalRunId`, budgets and `outcome`: see [RUN_CONTROL.md](RUN_CONTROL.md).
 - Always call `session.close()` and `agent.shutdown()`. A standalone auth manager
   (`createProviderAuth()`) has `ownedProcesses()` and `shutdown()`.
 

@@ -19,8 +19,61 @@ export interface AgentEvent {
   providerId: string | null;
   timestamp: string;
   correlationId: string | null;
+  /** Host run id (createSession or run option). Present only when one is set. */
+  externalRunId?: string;
   [key: string]: unknown;
 }
+
+/** Machine-readable end state of a run. 'error' = an error Core cannot classify (its code is kept). */
+export type RunOutcomeStatus =
+  | 'completed' | 'cancelled' | 'permission_denied' | 'quota_exhausted'
+  | 'budget_exceeded' | 'provider_disconnected' | 'timeout' | 'security_violation';
+
+export interface RunOutcome {
+  status: RunOutcomeStatus | 'error';
+  /** The original error code for errors (e.g. 'offline' for provider_disconnected), otherwise the status. */
+  code: string;
+  reason: string | null;
+  retryable: boolean;
+  externalRunId: string | null;
+  turnId: string | null;
+  /** Permission requests rejected during the turn (engine, host or provider rules). */
+  permissionDenials: number;
+  /** The limit that stopped the run, for budget_exceeded. */
+  budget: BudgetExceeded | null;
+}
+
+export type BudgetKey = 'maxTurns' | 'maxToolCalls' | 'maxDurationMs' | 'maxConsecutiveErrors' | 'maxTokens';
+/** Optional limits for all turns of one session. See BUDGET_LIMITATIONS for what each can and cannot stop. */
+export type BudgetLimits = Partial<Record<BudgetKey, number>>;
+export interface BudgetExceeded { limit: BudgetKey; value: number; max: number }
+export interface BudgetStatus {
+  limits: BudgetLimits | null;
+  turns: number;
+  toolCalls: number;
+  consecutiveErrors: number;
+  /** Provider-reported token usage; null when the provider reports none. */
+  tokens: { input: number; output: number; total: number } | null;
+  elapsedMs: number;
+  exceeded: BudgetExceeded | null;
+}
+
+export interface RunResult {
+  status: string;
+  text: string;
+  turnId: string;
+  security?: TurnSecurity;
+  stopReason?: string;
+  outcome: RunOutcome;
+  /** Present when the session has a budget. */
+  budget?: BudgetStatus;
+}
+
+export const RUN_OUTCOMES: readonly RunOutcomeStatus[];
+export const BUDGET_KEYS: readonly BudgetKey[];
+export const BUDGET_LIMITATIONS: readonly string[];
+/** Classify a run result or error. Values from session.run already carry `outcome`, which is returned as is. */
+export function classifyOutcome(value: unknown, hints?: { externalRunId?: string | null; turnId?: string | null; denied?: number; cancelReason?: 'host' | 'budget' | 'timeout' | null; disconnected?: boolean; budget?: BudgetExceeded | null; reason?: string | null }): RunOutcome;
 
 export interface CreateAgentOptions {
   appId: string;
@@ -65,8 +118,11 @@ export interface AgentSession {
   /**
    * Secured profiles: a turn whose security checks fail throws an error with kind 'security_violation'
    * and `security` (TurnSecurity); its output must be discarded.
+   * Errors thrown by run carry `outcome` (RunOutcome) and, with a budget, `budget` (BudgetStatus).
    */
-  run(input: { prompt: string; onEvent?: (event: AgentEvent) => void; signal?: AbortSignal; model?: string; timeoutMs?: number }): Promise<{ status: string; text: string; turnId: string; security?: TurnSecurity }>;
+  run(input: { prompt: string; onEvent?: (event: AgentEvent) => void; signal?: AbortSignal; model?: string; timeoutMs?: number; externalRunId?: string }): Promise<RunResult>;
+  /** Budget counters and limits of this session (all turns). */
+  budgetStatus(): BudgetStatus;
   cancel(): boolean;
   resolvePermission(requestKey: string, allow: boolean): boolean;
   close(): Promise<void>;
@@ -77,7 +133,7 @@ export interface NativeAgent {
    * Secured profiles ('skill-porting', 'restricted') run in a private, verified provider job and refuse
    * resume. A provider without verified security for the profile fails with kind 'security_blocked'.
    */
-  createSession(input?: { providerId?: string; resumeSessionId?: string | null; profile?: ProfileId; workspace?: string; background?: boolean }): Promise<AgentSession>;
+  createSession(input?: { providerId?: string; resumeSessionId?: string | null; profile?: ProfileId; workspace?: string; background?: boolean; externalRunId?: string; budget?: BudgetLimits }): Promise<AgentSession>;
   listProviders(): Promise<unknown[]>;
   registerProvider(provider: unknown): unknown;
   /** Security description of a provider in a profile, without running verification. */
@@ -152,6 +208,8 @@ export interface PermissionRequestView {
   resources: PermissionResource[];
   reason: string | null;
   sessionId: string | null;
+  /** Host run id of the turn that asked, when one is set. */
+  externalRunId?: string;
   scopes: PermissionScope[];
 }
 
@@ -181,7 +239,7 @@ export interface PermissionEngineOptions {
   rules?: PermissionRule[];
   exclusions?: SensitiveExtras;
   store?: PermissionRuleStore;
-  onRequest?: (request: PermissionRequestView, ctx: { sessionId: string | null; signal: AbortSignal | null }) => PermissionAnswer | null | Promise<PermissionAnswer | null>;
+  onRequest?: (request: PermissionRequestView, ctx: { sessionId: string | null; signal: AbortSignal | null; externalRunId?: string }) => PermissionAnswer | null | Promise<PermissionAnswer | null>;
   interactive?: boolean;
   timeoutMs?: number;
 }
@@ -218,7 +276,7 @@ export declare class PermissionEngine {
   readonly userId: string | null;
   readonly profile: { id: ProfileId };
   readonly timeoutMs: number;
-  evaluate(request: PermissionRequest, ctx?: { sessionId?: string; background?: boolean; signal?: AbortSignal; providerRestriction?: (request: PermissionRequest) => string | null; onRequest?: PermissionEngineOptions['onRequest']; timeoutMs?: number }): Promise<PermissionDecision>;
+  evaluate(request: PermissionRequest, ctx?: { sessionId?: string; externalRunId?: string; background?: boolean; signal?: AbortSignal; providerRestriction?: (request: PermissionRequest) => string | null; onRequest?: PermissionEngineOptions['onRequest']; timeoutMs?: number }): Promise<PermissionDecision>;
   listRules(): Promise<StoredPermissionRule[]>;
   removeRule(id: string): Promise<boolean>;
   clearSession(sessionId: string): void;
@@ -1312,7 +1370,7 @@ export type ErrorCode =
   | 'quota_exhausted' | 'rate_limited' | 'timeout' | 'cancelled' | 'busy' | 'permission_denied' | 'unsupported'
   | 'unsupported_profile' | 'security_blocked' | 'security_violation' | 'policy_blocked' | 'invalid_structured_output'
   | 'invalid_provider_config' | 'invalid_config' | 'login_in_progress' | 'unsafe_url' | 'unexpected_prompt'
-  | 'confirmation_required' | 'provider_error';
+  | 'confirmation_required' | 'provider_error' | 'budget_exceeded' | 'provider_disconnected';
 
 export interface ErrorInfo {
   code: ErrorCode | string;

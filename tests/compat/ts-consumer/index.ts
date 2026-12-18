@@ -2,7 +2,8 @@
 // It is never run: it proves that the public types describe the documented usage.
 import {
   createAgent, createProviderAuth, mockAuthAdapter, errorInfo, NativeAgentError, parseStructuredOutput,
-  resolveProviderPreference, AUTH_EVENTS, ERROR_CODES, CONTRACT_VERSION,
+  resolveProviderPreference, AUTH_EVENTS, ERROR_CODES, CONTRACT_VERSION, RUN_OUTCOMES, BUDGET_LIMITATIONS, classifyOutcome,
+  type RunOutcome, type BudgetStatus,
   type AuthEvent, type ProviderHealth, type AuthMethod, type ErrorInfo, type LoginHandle,
 } from '@trung8356621/native-agent-core';
 
@@ -33,6 +34,17 @@ async function demo(): Promise<void> {
   const session = await agent.createSession({ profile: 'standard' });
   const turn = await session.run({ prompt: 'hello' });
   console.log(turn.status, turn.text);
+  const run = await agent.createSession({ profile: 'standard', externalRunId: 'batch-1', budget: { maxTurns: 3, maxToolCalls: 10, maxDurationMs: 60000, maxConsecutiveErrors: 2, maxTokens: 100000 } });
+  try {
+    const r = await run.run({ prompt: 'hello', externalRunId: 'batch-1-retry' });
+    const o: RunOutcome = r.outcome;
+    if (o.status === 'budget_exceeded') console.log(o.budget?.limit);
+  } catch (err) {
+    const o: RunOutcome = classifyOutcome(err);
+    console.log(o.status, o.code, RUN_OUTCOMES.includes('timeout'), BUDGET_LIMITATIONS.length);
+  }
+  const b: BudgetStatus = run.budgetStatus();
+  console.log(b.tokens?.total ?? null, b.exceeded?.limit);
   await agent.shutdown();
 }
 

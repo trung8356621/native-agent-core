@@ -4,6 +4,7 @@
  * Fake ACP v1 agent for library tests. Not a real model and not a network client.
  * Porting prompts (PORT_REQUEST_JSON) get the deterministic mock port from src/skills/mock-agent.js.
  * Env: FAKE_HANG=1, FAKE_CRASH=1, FAKE_NO_HTTP=1, FAKE_DELAY_MS, FAKE_EXIT_ON_PROMPT=1
+ * Prompt markers: CANARY_EXIT (process exits mid-turn), CANARY_QUOTA (quota error), CANARY_MCP_MULTI count=N [fail=1].
  */
 const readline = require('node:readline');
 
@@ -79,6 +80,12 @@ async function onRequest(msg) {
     session.cancelled = false;
     session.turns += 1;
     const text = (params.prompt || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    if (text.includes('CANARY_EXIT')) {
+      update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial' } });
+      setTimeout(() => process.exit(3), 20);
+      return;
+    }
+    if (text.includes('CANARY_QUOTA')) return fail(-32603, 'RESOURCE_EXHAUSTED: weekly quota exceeded');
     // Canaries: a provider that runs its own tool without a permission request, or one that denies it.
     if (text.includes('CANARY_TOOL_EXECUTED') || text.includes('CANARY_TOOL_DENIED')) {
       const executed = text.includes('CANARY_TOOL_EXECUTED');
@@ -207,6 +214,25 @@ async function securityCanary(sessionId, session, prompt) {
     const answer = await askFor(sessionId, id, 'unexpected_tool', 'other', { x: 1 }, []);
     update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: answer === 'once' ? 'completed' : 'failed' });
     return { stopReason: answer === 'once' ? 'end_turn' : 'cancelled' };
+  }
+  if (prompt.includes('CANARY_MCP_MULTI')) {
+    // Several MCP calls in one turn; each asks first. fail=1 makes every allowed call fail.
+    const count = Number(arg('count') || 2);
+    const name = arg('tool') || 'notes_read_item';
+    let done = 0;
+    for (let i = 0; i < count; i++) {
+      if (session.cancelled) return { stopReason: 'cancelled' };
+      const id = toolCall(sessionId, name, 'other', { n: i }, []);
+      const answer = await askFor(sessionId, id, name, 'other', { n: i }, []);
+      if (answer !== 'once') {
+        update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed' });
+        return { stopReason: 'cancelled' };
+      }
+      update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: arg('fail') === '1' ? 'failed' : 'completed' });
+      done++;
+    }
+    text(sessionId, `calls:${done}`);
+    return { stopReason: session.cancelled ? 'cancelled' : 'end_turn', usage: { inputTokens: 1, outputTokens: 2 } };
   }
   if (prompt.includes('CANARY_MCP')) {
     const name = arg('tool') || 'notes_read_item';

@@ -25,6 +25,7 @@ const { antigravityProviderSecurity } = require('./providers/antigravity-securit
 const auth = require('./auth');
 const structured = require('./output/structured');
 const compat = require('./compat');
+const runControl = require('./core/run-control');
 
 module.exports = {
   createAgent,
@@ -94,6 +95,11 @@ module.exports = {
   LOGOUT_SCOPE: auth.LOGOUT_SCOPE,
   SUPPORT: auth.SUPPORT,
   ERROR_CODES: auth.ERROR_CODES,
+  // Run correlation, budgets and outcomes (0.2.0, additive)
+  RUN_OUTCOMES: runControl.RUN_OUTCOMES,
+  BUDGET_KEYS: runControl.BUDGET_KEYS,
+  BUDGET_LIMITATIONS: runControl.BUDGET_LIMITATIONS,
+  classifyOutcome: runControl.classifyOutcome,
   NativeAgentError: auth.NativeAgentError,
   errorInfo: auth.errorInfo,
   resolveProviderPreference: auth.resolveProviderPreference,

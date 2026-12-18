@@ -38,20 +38,31 @@ async function main(){
       mcpServers:[{type:'http',name:'sample',url:'http://127.0.0.1:'+server.address().port+'/mcp',headers:[]}],
       appTools:{'sample/read':'record.read'},
       permissions:{userId:'test',onRequest:view=>view.operation==='app' && view.resources[0].value==='record.read'?'allow':'deny'}});
-    session=await agent.createSession({});
-    const onEvent=({appId,sessionId,turnId,correlationId,type})=>log.push({externalRunId,appId,sessionId,turnId,correlationId,type});
+    // externalRunId is copied by the SDK onto every event, audit event and outcome; the budget covers all turns.
+    session=await agent.createSession({externalRunId,budget:{maxTurns:2,maxToolCalls:5,maxDurationMs:20000}});
+    const onEvent=({externalRunId:runId,appId,sessionId,turnId,correlationId,type})=>log.push({runId,appId,sessionId,turnId,correlationId,type});
     const turn=()=>session.run({prompt:'Read sample',onEvent,signal:run.signal,timeoutMs:5000});
     const first=await turn();
     assert.equal(first.text,'sample');
     assert.equal(first.security.trusted,true);
+    assert.equal(first.outcome.status,'completed');
     const second=turn();
     await Promise.race([started,second.then(()=>{throw Error('second call ended too early');})]);
+    // Host cancellation: the same signal stops the turn and the MCP work the host already dispatched.
     run.abort();
-    const outcome=await second.then(r=>r.status,e=>e.code);
+    const outcome=await second.then(r=>r.outcome.status,e=>e.outcome.status);
+    // Cancelling while the provider has not confirmed the tool's end state fails closed (security_violation).
     assert.ok(['cancelled','security_violation'].includes(outcome));
     assert.ok(aborted && calls===2 && committed===1);
+    // maxTurns=2: a third turn is refused before the model is called.
+    const third=await session.run({prompt:'Read sample',onEvent}).catch(e=>e);
+    assert.equal(third.outcome.status,'budget_exceeded');
+    assert.equal(third.outcome.budget.limit,'maxTurns');
+    assert.ok(log.every(e=>e.runId===externalRunId));
+    assert.equal(log.at(-1).type,'turn.outcome');
+    assert.equal(log.at(-1).turnId,null);
     assert.equal(new Set(log.map(e=>e.turnId).filter(Boolean)).size,2);
-    console.log(JSON.stringify({externalRunId,outcome,calls,committed,aborted,events:log.length}));
+    console.log(JSON.stringify({externalRunId,outcome,third:third.outcome.status,calls,committed,aborted,events:log.length}));
   }finally{
     run.abort();
     await session?.close();

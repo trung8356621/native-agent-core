@@ -14,6 +14,20 @@ Provider authentication and consumer SDK, see [docs/AUTHENTICATION.md](docs/AUTH
 - Compatibility contract 1 with baseline `compat/baselines/v0.2.0.json`, `npm run compat`, three synthetic consumer fixtures and a strict TypeScript consumer in CI. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - The package now ships `compat/`. The mock ACP agent accepts a scripted `MOCK_REPLY<<…>>MOCK_REPLY` block for deterministic structured-output tests.
 
+Run correlation, budgets and outcomes (additive), see [docs/RUN_CONTROL.md](docs/RUN_CONTROL.md):
+
+- `createSession({ externalRunId, budget })` and `run({ externalRunId })`. The id is copied onto event envelopes, security and permission-engine audit events, the host permission callback and outcomes; `sessionId`, `turnId` and `correlationId` are unchanged.
+- Budgets per session: `maxTurns`, `maxToolCalls`, `maxDurationMs`, `maxConsecutiveErrors`, `maxTokens` (provider-reported usage). `session.budgetStatus()`, `budget.exceeded` event, `BUDGET_KEYS`, `BUDGET_LIMITATIONS`.
+- `session.run()` results and errors carry `outcome` (`completed`, `cancelled`, `permission_denied`, `quota_exhausted`, `budget_exceeded`, `provider_disconnected`, `timeout`, `security_violation`, or `error` with the original code). `turn.outcome` event, `RUN_OUTCOMES`, `classifyOutcome()`. New error codes `budget_exceeded`, `provider_disconnected`; existing error kinds are unchanged.
+
+Consumer readiness (P0 review):
+
+- A permission engine of another `appId` is refused. Secured sessions are bound to the engine's user: after an account switch, runs and pending decisions are rejected; recreate the session.
+- Cancellation before start, during inference and while a permission request is pending rejects the request and ends the turn. `close()` is idempotent and cancels the running turn. Secured sessions cannot be resolved through `session.resolvePermission()`.
+- `appTools` match MCP tools that providers wrap (`call_mcp_tool`) or prefix (`server_tool`). With more than one MCP server only `server/tool` keys map to a capability; bare aliases stay MCP requests (fail closed).
+- `session.run()` judges only the current turn's provider tool record, so follow-up turns are no longer discarded as `tool.unauthorized_execution`.
+- New example `examples/consumer-run`: host-owned MCP cancellation, `externalRunId`, budgets and outcomes.
+
 Skill ecosystem (knowledge / requirements / execution), see [docs/skill-ecosystem.md](docs/skill-ecosystem.md):
 
 - Native Skill schema 1.1 (porting template 1.2.0) adds optional `knowledge_base`, `requirements` and `execution` layers. Schema 1.0 documents stay valid and are migrated in memory; stored versions are never rewritten.

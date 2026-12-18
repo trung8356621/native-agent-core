@@ -32,6 +32,8 @@ const ERROR_CODES = Object.freeze({
   UNEXPECTED_PROMPT: 'unexpected_prompt',
   CONFIRMATION_REQUIRED: 'confirmation_required',
   PROVIDER_ERROR: 'provider_error',
+  BUDGET_EXCEEDED: 'budget_exceeded',
+  PROVIDER_DISCONNECTED: 'provider_disconnected',
 });
 
 /** What a host should offer the user next. */
@@ -61,9 +63,11 @@ const ACTIONS = Object.freeze({
   unexpected_prompt: 'update',
   confirmation_required: 'confirm',
   provider_error: 'retry',
+  budget_exceeded: 'none',
+  provider_disconnected: 'retry',
 });
 
-const RETRYABLE = new Set(['offline', 'timeout', 'rate_limited', 'busy', 'provider_error', 'invalid_structured_output', 'login_in_progress']);
+const RETRYABLE = new Set(['offline', 'timeout', 'rate_limited', 'busy', 'provider_error', 'invalid_structured_output', 'login_in_progress', 'provider_disconnected']);
 
 /** Older kinds produced by 0.1.x code paths, mapped to the public code. Unknown kinds pass through. */
 const LEGACY_KINDS = Object.freeze({
