@@ -123,13 +123,18 @@ function normalizeRequest(params, ctx = {}) {
     optionKinds: Array.isArray(params && params.options) ? params.options.map((o) => o && o.kind).filter(Boolean) : [],
   };
 
-  const appCap = name && ctx.appTools && Object.prototype.hasOwnProperty.call(ctx.appTools, name) ? ctx.appTools[name] : null;
+  const appTool = (key) => (key && ctx.appTools && Object.prototype.hasOwnProperty.call(ctx.appTools, key) ? ctx.appTools[key] : null);
+  const mcp = mapped.mcp && (!(ctx.mcpServers || []).length || ctx.mcpServers.includes(mapped.mcp.server)) ? mapped.mcp : matchMcp(name, ctx.mcpServers || []);
+  // An application tool served over MCP reaches us under a provider-specific name (Antigravity wraps every MCP
+  // call in `call_mcp_tool`, OpenCode prefixes the server name). Match appTools by the provider's tool name first,
+  // then by "server/tool", then by the MCP tool name itself.
+  const appCap = appTool(name) || (mcp ? appTool(`${mcp.server}/${mcp.tool}`) || appTool(mcp.tool) : null);
   if (appCap) {
     request.operation = OPERATIONS.APP;
     request.resources.push({ type: 'capability', value: String(appCap) });
+    if (mcp) request.mcp = { server: mcp.server, tool: mcp.tool };
     return request;
   }
-  const mcp = mapped.mcp && (!(ctx.mcpServers || []).length || ctx.mcpServers.includes(mapped.mcp.server)) ? mapped.mcp : matchMcp(name, ctx.mcpServers || []);
   if (mcp) {
     request.operation = OPERATIONS.MCP;
     request.resources.push({ type: 'mcp', value: `${mcp.server}/${mcp.tool}` });

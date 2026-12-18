@@ -139,6 +139,8 @@ export interface PermissionRequest {
   resources: PermissionResource[];
   problems: string[];
   reason?: string | null;
+  /** Set when an `appTools` entry matched a tool that arrived over MCP (0.2.x, additive). */
+  mcp?: { server: string; tool: string };
 }
 
 /** What the host callback sees. Mandatory rejections never reach it. */

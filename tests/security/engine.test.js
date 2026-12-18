@@ -186,6 +186,35 @@ test('normalizeRequest: OpenCode-shaped requests, traversal, mismatched location
   assert.equal(app.operation, OPERATIONS.APP);
 });
 
+test('appTools also match MCP tools a provider wraps or prefixes (call_mcp_tool, server_tool)', () => {
+  const { antigravityMapper } = require('../../src/providers/antigravity-security');
+  const ws = process.cwd();
+  const base = { cwd: ws, mcpServers: ['shop'] };
+  const wrapped = { toolCall: { name: 'call_mcp_tool', kind: 'execute', rawInput: { ServerName: 'shop', ToolName: 'browser_snapshot', Arguments: '{}' } } };
+  // Without appTools the request stays an MCP request (unchanged behavior).
+  const plain = normalizeRequest(wrapped, { ...base, mapper: antigravityMapper });
+  assert.equal(plain.operation, OPERATIONS.MCP);
+  assert.equal(plain.resources[0].value, 'shop/browser_snapshot');
+  // Bare MCP tool name, as documented for appTools.
+  const bare = normalizeRequest(wrapped, { ...base, mapper: antigravityMapper, appTools: { browser_snapshot: 'browser.snapshot' } });
+  assert.equal(bare.operation, OPERATIONS.APP);
+  assert.deepEqual(bare.resources, [{ type: 'capability', value: 'browser.snapshot' }]);
+  assert.deepEqual(bare.mcp, { server: 'shop', tool: 'browser_snapshot' });
+  // "server/tool" wins over the bare name.
+  const qualified = normalizeRequest(wrapped, { ...base, mapper: antigravityMapper, appTools: { browser_snapshot: 'generic', 'shop/browser_snapshot': 'shop.snapshot' } });
+  assert.equal(qualified.resources[0].value, 'shop.snapshot');
+  // Prefixed names (OpenCode style) resolve the same way.
+  const prefixed = normalizeRequest({ toolCall: { name: 'shop_browser_click', kind: 'other', rawInput: {} } }, { ...base, appTools: { browser_click: 'browser.click' } });
+  assert.equal(prefixed.operation, OPERATIONS.APP);
+  assert.equal(prefixed.resources[0].value, 'browser.click');
+  // A server that is not registered on the session is not trusted to carry an app tool.
+  const foreign = normalizeRequest({ toolCall: { name: 'call_mcp_tool', kind: 'execute', rawInput: { ServerName: 'other', ToolName: 'browser_snapshot' } } }, { ...base, mapper: antigravityMapper, appTools: { browser_snapshot: 'browser.snapshot' } });
+  assert.notEqual(foreign.operation, OPERATIONS.APP);
+  // A provider tool named like an app tool still matches by its own name first (unchanged behavior).
+  const direct = normalizeRequest({ toolCall: { name: 'browser_snapshot', kind: 'other' } }, { ...base, appTools: { browser_snapshot: 'browser.snapshot' } });
+  assert.equal(direct.operation, OPERATIONS.APP);
+});
+
 test('network and capability rules match exactly; URL with secrets in path is excluded', async () => {
   const engine = createPermissionEngine({ appId: 'app', rules: [
     { effect: 'allow', operations: ['network'], resources: ['https://example.com/'] },
