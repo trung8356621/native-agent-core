@@ -123,7 +123,7 @@ function resolveKnowledgeContext(entries, query = {}, { tokenizer = estimateToke
       if (e.readiness) {
         for (const r of e.readiness.requirements || []) {
           const cap = r.capability || r.proposed_capability;
-          if (!cap) continue;
+          if (!cap || r.mechanism) continue;
           if (r.state === 'available' || r.effective === 'alternative') availableCaps.add(cap);
           else if (!missingCaps.has(cap)) missingCaps.set(cap, { capability: cap, level: r.level, state: r.state, skills: [id] });
           else if (!missingCaps.get(cap).skills.includes(id)) missingCaps.get(cap).skills.push(id);
@@ -134,8 +134,13 @@ function resolveKnowledgeContext(entries, query = {}, { tokenizer = estimateToke
     for (const s of sel) for (const c of s.capabilities) if (!availableCaps.has(c)) evidence.push({ section_id: s.section_id, skill_id: s.skill_id, capability: c });
     for (const c of availableCaps) missingCaps.delete(c);
 
-    const missingBlock = missingCaps.size ? `\n\n## Missing capabilities (no tool can provide this evidence now)\n${[...missingCaps.values()].map((m) => `- ${m.capability} (${m.level}, ${m.state})`).join('\n')}` : '';
-    const availableBlock = availableCaps.size ? `\n\n## Available capabilities\n${[...availableCaps].sort().map((c) => `- ${c}`).join('\n')}` : '';
+    // The prompt text names only what matters for the selected knowledge: missing required capabilities
+    // and capabilities the selected sections refer to. The structured result keeps the full list.
+    const referenced = new Set(sel.flatMap((s) => s.capabilities || []));
+    const shownMissing = [...missingCaps.values()].filter((m) => m.level === 'required' || referenced.has(m.capability));
+    const shownAvailable = [...availableCaps].filter((c) => referenced.has(c) || (entries.some((e) => usedSkills.includes(e.skill.id) && e.readiness && (e.readiness.requirements || []).some((r) => r.capability === c && r.level === 'required')))).sort();
+    const missingBlock = shownMissing.length ? `\n\n## Missing capabilities (no tool can provide this evidence now)\n${shownMissing.map((m) => `- ${m.capability} (${m.level}, ${m.state})`).join('\n')}` : '';
+    const availableBlock = shownAvailable.length ? `\n\n## Available capabilities\n${shownAvailable.map((c) => `- ${c}`).join('\n')}` : '';
     const context = `${header}${availableBlock}${missingBlock}\n\n${sel.map((s) => s.text).join('\n\n')}`;
     const extra = tokenizer(availableBlock + missingBlock);
     return { skillInfo, availableCaps, missingCaps, limitations, evidence, context, extra };

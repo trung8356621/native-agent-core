@@ -408,6 +408,17 @@ test('ecosystem with a manager: concurrent readiness requests agree; uninstall h
   assert.ok(demand.rows.length > 0);
   const kc = await eco.knowledgeContext({ task: 'writing', budget: 500 });
   assert.ok(kc.budget.used <= 500);
+  // Deactivated skills stay installed (knowledge visible) but are not usable and not sent as context.
+  await manager.deactivate('alpha-writing');
+  const inactive = (await eco.installed()).find((i) => i.doc.id === 'alpha-writing');
+  assert.equal(inactive.lifecycle, 'inactive');
+  const ri = (await eco.readinessAll()).find((r) => r.skill_id === 'alpha-writing');
+  assert.equal(ri.dimensions.security.status, 'inactive');
+  assert.equal(ri.dimensions.execution.analysis, 'blocked');
+  assert.equal(ri.primary_label, 'disabled');
+  assert.equal((await eco.knowledgeContext({ task: 'writing', budget: 500 })).skills.length, 0);
+  await manager.rollback('alpha-writing');
+  assert.equal((await eco.readinessAll()).find((r) => r.skill_id === 'alpha-writing').dimensions.security.status, 'approved');
   const events = [];
   eco.on('readiness.changed', (e) => events.push(e.reason));
   await manager.uninstall('alpha-writing');

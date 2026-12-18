@@ -103,6 +103,11 @@ class SkillEcosystem extends EventEmitter {
         const v = s.candidates[s.candidates.length - 1];
         const doc = await this.manager.get(s.skill_id, { version: v });
         out.push({ doc, lifecycle: 'awaiting_review', state: s, report: await this.manager.getReport(s.skill_id, v).catch(() => null) });
+      } else if (s.previous_versions && s.previous_versions.length) {
+        // Deactivated by the user: still installed (knowledge stays visible), but not usable until reactivated.
+        const v = s.previous_versions[s.previous_versions.length - 1];
+        const doc = await this.manager.get(s.skill_id, { version: v });
+        out.push({ doc, lifecycle: 'inactive', state: s, report: await this.manager.getReport(s.skill_id, v).catch(() => null) });
       }
     }
     return out;
@@ -126,7 +131,7 @@ class SkillEcosystem extends EventEmitter {
   async knowledgeContext(query = {}, context = {}) {
     const items = await this.installed({ includeCandidates: !!query.includeCandidates });
     const entries = items
-      .filter((i) => i.lifecycle === 'approved' || query.includeCandidates)
+      .filter((i) => i.lifecycle === 'approved' || (query.includeCandidates && i.lifecycle === 'awaiting_review'))
       .map((i) => {
         const layers = this.layersFor(i.doc, { report: i.report });
         return {

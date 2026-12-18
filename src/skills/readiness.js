@@ -9,7 +9,7 @@
 const READINESS_SCHEMA = 'native-agent-core/skill-readiness@1';
 const SATISFIED = new Set(['available']);
 const LIMITED = new Set(['partial', 'stale']);
-const LABELS = Object.freeze(['knowledge_available', 'ready_for_analysis', 'ready_with_limitations', 'missing_required_data', 'missing_required_tools', 'requires_permission', 'advisory_only', 'blocked', 'awaiting_review']);
+const LABELS = Object.freeze(['knowledge_available', 'ready_for_analysis', 'ready_with_limitations', 'missing_required_data', 'missing_required_tools', 'requires_permission', 'advisory_only', 'blocked', 'awaiting_review', 'disabled']);
 
 function emptyCount() { return { total: 0, available: 0, limited: 0, missing: 0 }; }
 
@@ -40,6 +40,7 @@ function securityDimension({ lifecycle = 'awaiting_review', validation = null, v
   if (validation && validation.valid === false) return { status: 'blocked', reason: 'validation failed', errors: errs.slice(0, 10).map((e) => e.code), violations: violations.length };
   if (lifecycle === 'rejected') return { status: 'rejected', reason: 'rejected by a reviewer', violations: violations.length };
   if (lifecycle === 'approved' || lifecycle === 'active') return { status: 'approved', reason: 'activated after review', violations: violations.length };
+  if (lifecycle === 'inactive' || lifecycle === 'disabled') return { status: 'inactive', reason: 'reviewed earlier, currently deactivated', violations: violations.length };
   return { status: 'awaiting_review', reason: 'not activated yet', violations: violations.length };
 }
 
@@ -88,13 +89,13 @@ function computeReadiness({ skillId = null, version = null, knowledge, requireme
   const knowledgeStatus = k.content_sections === 0 ? 'empty' : (k.gaps > 0 ? 'partial' : 'available');
 
   let analysis;
-  if (security.status === 'blocked' || security.status === 'rejected') analysis = 'blocked';
+  if (security.status === 'blocked' || security.status === 'rejected' || security.status === 'inactive') analysis = 'blocked';
   else if (!reqRead.length) analysis = read.some((r) => !okState(r)) ? 'limited' : 'ready';
   else if (reqRead.every(okState)) analysis = read.some((r) => !okState(r)) ? 'limited' : 'ready';
   else if (reqRead.some(usable) || read.some(usable)) analysis = 'limited';
   else analysis = 'advisory_only';
   let writeState = 'not_applicable';
-  if (write.length) writeState = security.status === 'blocked' || security.status === 'rejected' ? 'blocked' : write.every(okState) ? 'ready' : write.some(usable) ? 'limited' : 'unavailable';
+  if (write.length) writeState = security.status === 'blocked' || security.status === 'rejected' || security.status === 'inactive' ? 'blocked' : write.every(okState) ? 'ready' : write.some(usable) ? 'limited' : 'unavailable';
 
   const dataStatus = (() => {
     if (!counted.length) return 'not_applicable';
@@ -107,6 +108,7 @@ function computeReadiness({ skillId = null, version = null, knowledge, requireme
   const labels = [];
   if (knowledgeStatus !== 'empty') labels.push('knowledge_available');
   if (security.status === 'awaiting_review') labels.push('awaiting_review');
+  if (security.status === 'inactive') labels.push('disabled');
   if (security.status === 'blocked' || security.status === 'rejected') labels.push('blocked');
   if (analysis === 'ready') labels.push('ready_for_analysis');
   if (analysis === 'limited') labels.push('ready_with_limitations');
@@ -115,6 +117,7 @@ function computeReadiness({ skillId = null, version = null, knowledge, requireme
   if (missingTools) labels.push('missing_required_tools');
   if (unauthorized) labels.push('requires_permission');
   const primary = labels.includes('blocked') ? 'blocked'
+    : labels.includes('disabled') ? 'disabled'
     : labels.includes('awaiting_review') ? 'awaiting_review'
       : analysis === 'ready' ? 'ready_for_analysis'
         : analysis === 'limited' ? 'ready_with_limitations'

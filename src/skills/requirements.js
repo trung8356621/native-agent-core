@@ -19,12 +19,13 @@ const EXECUTABLE_KEYS = ['adapter', 'handler', 'command', 'commands', 'endpoint'
 /** Requirements the Skill Engine satisfies itself (bundled references are delivered as context). */
 const BUILTIN = new Set(['filesystem:filesystem.read']);
 /**
- * Upstream execution mechanisms (script runtimes, shells, local file output, credentials). They say how
- * the upstream skill ran, not what it needs functionally; the functional need is carried by the script,
- * API or tool requirement next to them. They stay visible as unsupported execution, but are not counted
- * as missing capabilities.
+ * Upstream execution mechanisms (script runtimes, shells, local file output, credentials, and bundled
+ * scripts whose function maps to no known capability). They say how the upstream skill ran, not what it
+ * needs functionally; the functional need is carried by the capability requirements next to them (a
+ * script whose function is recognised by the taxonomy is mapped to that capability instead). They stay
+ * visible as unsupported execution for host review, but are not counted as missing capabilities.
  */
-const MECHANISM = (id) => /^(runtime|shell|credential):/.test(id) || id === 'filesystem:filesystem.write';
+const MECHANISM = (id) => /^(runtime|shell|credential|script):/.test(id) || id === 'filesystem:filesystem.write';
 
 function str(v, max) { return typeof v === 'string' ? redactSecrets(v).slice(0, max) : ''; }
 
