@@ -7,6 +7,8 @@
  */
 
 const NON_READ_KINDS = Object.freeze(['execute', 'edit', 'delete', 'move', 'fetch']);
+/** Policy modes used by secured execution profiles (see src/security/profiles.js). */
+const POLICY_MODES = Object.freeze(['reject_all', 'delegate']);
 
 function spellings(tool, serverNames = []) {
   const alias = String(tool).replace(/\./g, '_');
@@ -52,8 +54,14 @@ function pickOption(options, kinds) {
  */
 function decidePermission(params, policy = {}) {
   const options = Array.isArray(params && params.options) ? params.options : [];
-  const rejectOnce = pickOption(options, ['reject_once', 'reject_always']);
+  // Only one-time answers are ever selected. Without a reject_once option the request is answered
+  // `cancelled` (optionId null) instead of falling back to a persistent provider decision.
+  const rejectOnce = pickOption(options, ['reject_once']);
   const allowOnce = pickOption(options, ['allow_once']);
+  // Secured profiles: the skill-porting profile rejects every request in the ACP process; the
+  // restricted profile delegates every request to the host permission engine (src/security).
+  if (policy.mode === 'reject_all') return { decision: 'reject', tool: null, optionId: rejectOnce };
+  if (policy.mode === 'delegate') return { decision: 'ask', tool: null, optionId: null };
   if (typeof policy.decide === 'function') {
     return policy.decide(params, policy);
   }
@@ -75,6 +83,7 @@ function normalizePolicy(input) {
     blockedKinds: Array.isArray(raw.blockedKinds) ? raw.blockedKinds.map(String) : [...NON_READ_KINDS],
     permissionTimeoutMs: Number(raw.permissionTimeoutMs) > 0 ? Number(raw.permissionTimeoutMs) : 0,
     decide: typeof raw.decide === 'function' ? raw.decide : null,
+    mode: POLICY_MODES.includes(raw.mode) ? raw.mode : null,
   };
 }
 
@@ -88,9 +97,10 @@ function serializePolicy(policy = {}) {
     serverNames: n.serverNames,
     blockedKinds: n.blockedKinds,
     permissionTimeoutMs: n.permissionTimeoutMs,
+    mode: n.mode,
   };
 }
 
 module.exports = {
-  NON_READ_KINDS, spellings, matchAllowedTool, decidePermission, pickOption, normalizePolicy, serializePolicy,
+  NON_READ_KINDS, POLICY_MODES, spellings, matchAllowedTool, decidePermission, pickOption, normalizePolicy, serializePolicy,
 };

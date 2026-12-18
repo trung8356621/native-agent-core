@@ -1,6 +1,6 @@
 # Event contract
 
-Mỗi event có `appId`, `sessionId`, `turnId`, `providerId`, `timestamp`, `correlationId`.
+Mỗi event có `appId`, `sessionId`, `turnId`, `providerId`, `timestamp`, `correlationId`. Khi session hoặc lượt có `externalRunId`, event có thêm `externalRunId` (xem [RUN_CONTROL.md](RUN_CONTROL.md)); không có thì không xuất hiện.
 
 | Public type | Nguồn ACP hiện tại |
 |---|---|
@@ -16,5 +16,7 @@ Mỗi event có `appId`, `sessionId`, `turnId`, `providerId`, `timestamp`, `corr
 | `turn.failed` | `run.failed` |
 | `turn.cancelled` | `run.cancelled` |
 | `session.closed` | core |
+| `turn.outcome` | core: một lần cho mỗi `session.run()`, `{ outcome, budget }` |
+| `budget.exceeded` | core: khi chạm một giới hạn budget, `{ budget: { limit, value, max } }` |
 
 Event gốc vẫn nằm trong `event` để Desktop giữ contract IPC hiện tại. Provider không bị bắt phát event mà runtime không có.
