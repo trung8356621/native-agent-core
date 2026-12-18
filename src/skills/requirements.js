@@ -18,6 +18,13 @@ const ORIGINS = Object.freeze(['discovery', 'agent', 'migration', 'limitation', 
 const EXECUTABLE_KEYS = ['adapter', 'handler', 'command', 'commands', 'endpoint', 'url', 'install', 'mcp_server', 'mcp_servers', 'script', 'run', 'exec', 'env', 'credentials', 'api_key', 'token', 'permissions', 'grant'];
 /** Requirements the Skill Engine satisfies itself (bundled references are delivered as context). */
 const BUILTIN = new Set(['filesystem:filesystem.read']);
+/**
+ * Upstream execution mechanisms (script runtimes, shells, local file output, credentials). They say how
+ * the upstream skill ran, not what it needs functionally; the functional need is carried by the script,
+ * API or tool requirement next to them. They stay visible as unsupported execution, but are not counted
+ * as missing capabilities.
+ */
+const MECHANISM = (id) => /^(runtime|shell|credential):/.test(id) || id === 'filesystem:filesystem.write';
 
 function str(v, max) { return typeof v === 'string' ? redactSecrets(v).slice(0, max) : ''; }
 
@@ -121,6 +128,7 @@ function normalizeRequirement(input, { taxonomy = null, used = new Set(), index 
     original: originals,
     knowledge_refs: (Array.isArray(r.knowledge_refs) ? r.knowledge_refs : []).filter((k) => typeof k === 'string').slice(0, 20),
     origin: ORIGINS.includes(r.origin) ? r.origin : origin,
+    ...(r.mechanism === true ? { mechanism: true } : {}),
   };
 }
 
@@ -199,7 +207,8 @@ function deriveRequirementsLayer(doc, { taxonomy = null, catalogSkill = null, kn
     if (tags.length) {
       for (const t of tags) raw.push(normalizeRequirement({ capability: t, level: u.required ? 'required' : 'optional', access: isWrite && taxonomy && (taxonomy.get(t) || {}).access && taxonomy.get(t).access.includes('write') ? 'write' : 'read', original }, { taxonomy, used, origin: has11 ? 'discovery' : 'migration', rejected }));
     } else {
-      raw.push(normalizeRequirement({ id: `upstream-${slugify(name, 'req').slice(0, 60)}`, level: u.required ? 'required' : 'optional', original, purpose: kind === 'script' || kind === 'runtime' || kind === 'cli' ? 'Upstream execution mechanism; not executable in this host.' : '' }, { taxonomy, used, origin: has11 ? 'discovery' : 'migration', rejected }));
+      const mechanism = MECHANISM(u.id);
+      raw.push(normalizeRequirement({ id: `upstream-${slugify(name, 'req').slice(0, 60)}`, level: u.required ? 'required' : 'optional', original, mechanism, purpose: mechanism ? 'Upstream execution mechanism; not executable in this host.' : '' }, { taxonomy, used, origin: has11 ? 'discovery' : 'migration', rejected }));
     }
   }
   if (!has11 && doc) {

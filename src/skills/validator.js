@@ -202,7 +202,7 @@ function validateNativeSkill(doc, options = {}) {
 
 const SECTION_ORIGINS = ['source', 'adaptation', 'host_interpretation'];
 const SECTION_STATUSES = ['preserved', 'adapted', 'unsupported_execution', 'missing_source', 'truncated', 'rejected'];
-const REQ_KEYS = new Set(['id', 'capability', 'proposed_capability', 'status', 'level', 'condition', 'access', 'operations', 'data', 'min_version', 'purpose', 'enables', 'when_missing', 'original', 'knowledge_refs', 'origin']);
+const REQ_KEYS = new Set(['id', 'capability', 'proposed_capability', 'status', 'level', 'condition', 'access', 'operations', 'data', 'min_version', 'purpose', 'enables', 'when_missing', 'original', 'knowledge_refs', 'origin', 'mechanism']);
 const TAG = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,5}$/;
 
 /** Schema 1.1 layers: knowledge sections, requirements (no execution scope), execution steps. */

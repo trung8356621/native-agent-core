@@ -17,7 +17,7 @@ function computeToolDemand(readiness, { tools = null, taxonomy = null } = {}) {
   for (const r of readiness || []) {
     const perSkill = new Map();
     for (const req of r.requirements || []) {
-      if (req.effective === 'alternative' || req.state === 'available') continue;
+      if (req.mechanism || req.effective === 'alternative' || req.state === 'available') continue;
       const cap = req.capability || req.proposed_capability;
       if (!cap) continue;
       const prev = perSkill.get(cap);

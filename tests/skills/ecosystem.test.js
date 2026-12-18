@@ -123,6 +123,7 @@ test('1.0 migration keeps knowledge when no tool exists and lists what is missin
   assert.ok(r.items.some((x) => x.capability === 'records.write' && x.access === 'write'), 'stripped write capability is recovered as a write requirement');
   const shell = r.items.find((x) => x.original.some((o) => o.name === 'shell'));
   assert.equal(shell.status, 'unresolved');
+  assert.equal(shell.mechanism, true, 'shell is an upstream execution mechanism, not a missing capability');
   // No tools at all: knowledge survives, the skill is advisory only.
   const none = readinessOf(doc, tax, createToolRegistry([]));
   assert.equal(none.dimensions.knowledge.status, 'partial');
@@ -223,7 +224,9 @@ test('dynamic rematching: adding a tool improves readiness without a new port; r
   reg.register({ id: 'mock.meta', implementation: 'implemented', cost: 'free', provides: [{ capability: 'page.metadata' }] });
   const after = eco.readinessFor(doc);
   assert.equal(after.requirements.find((r) => r.capability === 'page.fetch').state, 'available');
-  assert.equal(after.dimensions.execution.analysis, 'limited', 'shell is still unresolved, so analysis is limited, not ready');
+  assert.equal(after.missing_required.length, 0, 'every required functional need is met; the upstream shell is a mechanism and is not counted');
+  assert.equal(after.dimensions.execution.analysis, 'limited', 'a recommended capability (traffic history) is still missing');
+  assert.equal(after.dimensions.capabilities.upstream_mechanisms, 1);
   assert.ok(after.dimensions.capabilities.coverage.satisfied > before.dimensions.capabilities.coverage.satisfied);
   assert.ok(events.includes('tool_registered'));
   reg.unregister('mock.fetch');

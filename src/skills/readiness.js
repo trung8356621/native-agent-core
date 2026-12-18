@@ -58,7 +58,9 @@ function computeReadiness({ skillId = null, version = null, knowledge, requireme
   const stale = [];
   let unauthorized = 0;
   let missingTools = 0;
+  let mechanisms = 0;
   for (const r of eff) {
+    if (r.mechanism) { mechanisms += 1; continue; }
     if (r.effective === 'alternative') { counts[r.level].total += 1; counts[r.level].available += 1; continue; }
     const b = bucket(r.state);
     counts[r.level].total += 1;
@@ -76,8 +78,9 @@ function computeReadiness({ skillId = null, version = null, knowledge, requireme
       if (r.state === 'stale') stale.push(entry);
     }
   }
-  const read = eff.filter((r) => r.access === 'read');
-  const write = eff.filter((r) => r.access === 'write');
+  const counted = eff.filter((r) => !r.mechanism);
+  const read = counted.filter((r) => r.access === 'read');
+  const write = counted.filter((r) => r.access === 'write');
   const reqRead = read.filter((r) => r.level === 'required');
   const okState = (r) => r.effective === 'alternative' || SATISFIED.has(r.state);
   const usable = (r) => okState(r) || LIMITED.has(r.state);
@@ -94,10 +97,10 @@ function computeReadiness({ skillId = null, version = null, knowledge, requireme
   if (write.length) writeState = security.status === 'blocked' || security.status === 'rejected' ? 'blocked' : write.every(okState) ? 'ready' : write.some(usable) ? 'limited' : 'unavailable';
 
   const dataStatus = (() => {
-    if (!eff.length) return 'not_applicable';
+    if (!counted.length) return 'not_applicable';
     if (dataMissing.length) return 'missing';
     if (stale.length) return 'stale';
-    if (eff.some((r) => okState(r))) return 'ready';
+    if (counted.some((r) => okState(r))) return 'ready';
     return 'unknown';
   })();
 
@@ -127,6 +130,7 @@ function computeReadiness({ skillId = null, version = null, knowledge, requireme
       capabilities: {
         ...counts,
         unresolved,
+        upstream_mechanisms: mechanisms,
         coverage: { satisfied: counts.required.available, total: reqTotal, basis: 'required requirements available now (a satisfied anyOf alternative counts as available); partial or stale ones are not counted' },
       },
       execution: { analysis, write: writeState },

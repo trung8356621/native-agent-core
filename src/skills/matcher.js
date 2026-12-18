@@ -126,6 +126,7 @@ function resolveRequirement(req, { taxonomy, tools, ctx, preferences }) {
     remediation: null,
     remediation_text: null,
     deprecated_from: [],
+    ...(req.mechanism ? { mechanism: true } : {}),
   };
   if (ctx.disabledRequirements && ctx.disabledRequirements.includes(req.id)) {
     return { ...base, state: 'disabled', reason: 'requirement disabled by the host', missing: [req.capability || req.proposed_capability || req.id] };
