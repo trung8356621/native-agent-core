@@ -1,0 +1,5 @@
+{
+  "baselines": [
+    { "file": "v0.2.0.json", "contract": "1", "accepted": "2026-12-18", "note": "Accepted v0.2.0 public contract (provider auth SDK)." }
+  ]
+}

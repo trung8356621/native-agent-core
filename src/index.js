@@ -22,6 +22,9 @@ const security = require('./security');
 const { SecuredConnection, createSecuredConnection } = require('./providers/secured-connection');
 const { opencodeProviderSecurity } = require('./providers/opencode-security');
 const { antigravityProviderSecurity } = require('./providers/antigravity-security');
+const auth = require('./auth');
+const structured = require('./output/structured');
+const compat = require('./compat');
 
 module.exports = {
   createAgent,
@@ -74,4 +77,30 @@ module.exports = {
   createCapabilityTaxonomy: skills.createCapabilityTaxonomy,
   createToolRegistry: skills.createToolRegistry,
   SkillError: skills.SkillError,
+  // Provider authentication, state model and errors (0.2.0)
+  auth,
+  createProviderAuth: auth.createProviderAuth,
+  ProviderAuthManager: auth.ProviderAuthManager,
+  buildBuiltinAuthAdapters: auth.buildBuiltinAuthAdapters,
+  mockAuthAdapter: auth.mockAuthAdapter,
+  validateAuthUrl: auth.validateAuthUrl,
+  redactAuthText: auth.redactAuthText,
+  INSTALLATION: auth.INSTALLATION,
+  AUTHENTICATION: auth.AUTHENTICATION,
+  AVAILABILITY: auth.AVAILABILITY,
+  SECURITY: auth.SECURITY,
+  AUTH_EVENTS: auth.AUTH_EVENTS,
+  AUTH_SCOPE: auth.AUTH_SCOPE,
+  LOGOUT_SCOPE: auth.LOGOUT_SCOPE,
+  SUPPORT: auth.SUPPORT,
+  ERROR_CODES: auth.ERROR_CODES,
+  NativeAgentError: auth.NativeAgentError,
+  errorInfo: auth.errorInfo,
+  resolveProviderPreference: auth.resolveProviderPreference,
+  createProviderPreferences: auth.createProviderPreferences,
+  parseStructuredOutput: structured.parseStructuredOutput,
+  validateSchema: structured.validateSchema,
+  // Backward-compatibility contract (0.2.0)
+  CONTRACT_VERSION: compat.CONTRACT_VERSION,
+  compatibility: compat,
 };

@@ -2,7 +2,7 @@
   "name": "@trung8356621/native-agent-core",
   "version": "0.2.0",
   "private": true,
-  "description": "Reusable Node.js runtime for native AI agents: ACP providers, sessions, MCP tools, default-deny permissions, and an optional engine to import, port and version community AI skills.",
+  "description": "Reusable Node.js runtime for native AI agents: provider discovery and GUI-friendly authentication, ACP sessions, MCP tools, default-deny permissions, and an optional engine to import, port and version community AI skills.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -41,8 +41,9 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test tests/*.test.js tests/skills/*.test.js tests/security/*.test.js",
-    "lint": "node scripts/lint.js"
+    "test": "node --test tests/*.test.js tests/skills/*.test.js tests/security/*.test.js tests/auth/*.test.js tests/compat/*.test.js",
+    "lint": "node scripts/lint.js",
+    "compat": "node scripts/compat-check.js"
   },
   "dependencies": {
     "@agentclientprotocol/codex-acp": "^2.13.0",

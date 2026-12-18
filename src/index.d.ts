@@ -1291,3 +1291,306 @@ export declare class SkillEcosystem {
   compareVersions(before: NativeSkill, after: NativeSkill, options?: { context?: MatchContext }): SkillLayerDiff;
   on(event: 'readiness.changed', listener: (event: { reason: string; revision: number; [key: string]: unknown }) => void): this;
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Provider authentication, provider state model, errors and compatibility contract (0.2.0)
+// ---------------------------------------------------------------------------------------------------------
+
+export type InstallationStatus = 'not_installed' | 'installed' | 'incompatible' | 'update_available' | 'unknown';
+export type AuthenticationStatus = 'unknown' | 'unauthenticated' | 'authenticating' | 'authenticated' | 'expired' | 'error';
+export type AvailabilityStatus = 'available' | 'rate_limited' | 'quota_exhausted' | 'offline' | 'unavailable' | 'unknown';
+export type SecurityStatus = 'verified' | 'restricted' | 'unverified' | 'blocked';
+export type SupportLevel = 'verified' | 'supported_unverified' | 'unsupported' | 'requires_user' | 'needs_verification';
+export type AuthScope = 'global' | 'application' | 'none';
+export type LogoutScope = 'application' | 'global' | 'revoke';
+export type AuthEventType = 'auth.started' | 'auth.method_required' | 'auth.browser_required' | 'auth.device_code_required' | 'auth.waiting' | 'auth.authenticated' | 'auth.cancelled' | 'auth.failed' | 'auth.expired';
+
+export type ErrorCode =
+  | 'auth_required' | 'auth_expired' | 'not_installed' | 'incompatible_version' | 'provider_unavailable' | 'offline'
+  | 'quota_exhausted' | 'rate_limited' | 'timeout' | 'cancelled' | 'busy' | 'permission_denied' | 'unsupported'
+  | 'unsupported_profile' | 'security_blocked' | 'security_violation' | 'policy_blocked' | 'invalid_structured_output'
+  | 'invalid_provider_config' | 'invalid_config' | 'login_in_progress' | 'unsafe_url' | 'unexpected_prompt'
+  | 'confirmation_required' | 'provider_error';
+
+export interface ErrorInfo {
+  code: ErrorCode | string;
+  /** Same value as `code` (older releases exposed only `kind`). */
+  kind: string;
+  message: string;
+  retryable: boolean;
+  action: 'login' | 'install' | 'update' | 'choose_other_provider' | 'retry' | 'wait_or_choose_other_provider' | 'wait' | 'none' | 'choose_other_profile' | 'fix_config' | 'confirm' | string;
+  details?: Record<string, unknown>;
+}
+
+export declare class NativeAgentError extends Error {
+  constructor(code: ErrorCode | string, message: string, options?: { details?: Record<string, unknown>; retryable?: boolean; action?: string; cause?: unknown });
+  readonly code: ErrorCode | string;
+  readonly kind: string;
+  readonly retryable: boolean;
+  readonly action: string;
+  readonly details?: Record<string, unknown>;
+  toJSON(): ErrorInfo;
+}
+export function errorInfo(err: unknown): ErrorInfo;
+export const ERROR_CODES: Readonly<Record<string, ErrorCode>>;
+
+export interface InstallationView {
+  providerId: string;
+  status: InstallationStatus;
+  version: string | null;
+  /** 'tested' = exact tested version; 'untested' = newer/unlisted (sign-in allowed, secured profiles stay pinned). */
+  compatibility: 'tested' | 'untested' | 'incompatible' | 'unknown';
+  testedVersions: string[];
+  minVersion?: string | null;
+  /** Executable file name only (no folder). */
+  binary: string | null;
+}
+
+export interface AccountView {
+  /** Masked identifier, e.g. `j***@example.com`. */
+  display: string | null;
+  kind: string | null;
+  /** Present only with `includeAccountIdentifiers: true`. */
+  id?: string;
+}
+
+export interface AuthStatusView {
+  providerId: string;
+  status: AuthenticationStatus;
+  /** false when the provider also works without an account (e.g. OpenCode free models). */
+  required: boolean;
+  /** Who shares this sign-in: 'global' = every program using the provider CLI for this OS user. */
+  scope: AuthScope;
+  account: AccountView | null;
+  method: string | null;
+  checkedAt: string;
+  accounts?: Array<{ credentialId: string; display: string | null; method: string | null; id?: string }>;
+  anonymous?: boolean;
+  warning?: string;
+  detail?: string;
+  error?: ErrorInfo;
+  loginId?: string;
+}
+
+export interface AuthMethod {
+  id: string;
+  kind: 'browser' | 'device_code' | 'existing_session';
+  label: string;
+  support: SupportLevel;
+  scope: AuthScope;
+  /** Who opens the browser: the provider CLI itself or the host (via `openExternal`). */
+  browser: 'opened_by_provider' | 'opened_by_host' | null;
+}
+
+export interface AuthEvent {
+  type: AuthEventType;
+  at: string;
+  providerId: string;
+  loginId: string;
+  methodId: string | null;
+  /** auth.browser_required: validated https URL. Transient: never persist or log. */
+  url?: string;
+  /** auth.device_code_required: one-time code and validated verification URL. Transient. */
+  userCode?: string;
+  verificationUri?: string;
+  display?: string;
+  opened?: 'provider' | 'host' | 'not_opened';
+  transient?: boolean;
+  methods?: Array<Pick<AuthMethod, 'id' | 'kind' | 'label' | 'support'>>;
+  account?: AccountView | null;
+  error?: ErrorInfo;
+  [key: string]: unknown;
+}
+
+export interface LoginHandle {
+  id: string;
+  providerId: string;
+  methodId: string | null;
+  startedAt: string;
+  state: 'starting' | 'method_required' | 'waiting' | 'authenticated' | 'cancelled' | 'failed';
+  /** Rejects with NativeAgentError: cancelled, timeout, auth_required, unexpected_prompt, unsafe_url, ... */
+  result: Promise<{ outcome: 'authenticated'; providerId: string; status: AuthStatusView } | { outcome: 'method_required'; providerId: string; methods: AuthMethod[] }>;
+  cancel(): boolean;
+}
+
+export interface UsageStatus {
+  providerId: string;
+  supported: boolean;
+  availability: AvailabilityStatus;
+  source?: string;
+  checkedAt?: string;
+  groups: Array<{ name: string; availability: AvailabilityStatus; resetAt: string | null; windows: Array<{ id: string; name: string; window: string; remainingFraction: number | null; resetAt: string | null }> }>;
+  note?: string;
+}
+
+export interface ExecutionModeInfo { available: boolean | 'unknown'; auth: 'personal' | 'anonymous' | 'application' | 'none' | 'unknown'; note?: string }
+export interface ExecutionModes { normal: ExecutionModeInfo; restricted: ExecutionModeInfo; skillPorting: ExecutionModeInfo; anonymous: ExecutionModeInfo }
+
+export interface ProviderHealth {
+  providerId: string;
+  displayName: string;
+  simulated: boolean;
+  installation: InstallationView;
+  authentication: AuthStatusView;
+  availability: { status: AvailabilityStatus; reason?: string; resetAt?: string | null; source?: 'provider' | 'host' };
+  security: { status: SecurityStatus; reason?: string; profiles: string[]; standard?: 'allowed' | 'blocked' | 'risk_accepted'; testedVersions?: string[] };
+  usage: UsageStatus | null;
+  capabilities: Record<string, SupportLevel>;
+  executionModes: ExecutionModes;
+  checkedAt: string;
+}
+
+export interface CompatibilityRow {
+  providerId: string;
+  displayName: string;
+  scope: AuthScope;
+  authRequired: boolean;
+  policyBlocked: boolean;
+  simulated: boolean;
+  testedVersions: string[];
+  minVersion: string | null;
+  capabilities: Record<string, SupportLevel>;
+  executionModes: ExecutionModes;
+  notes: string[];
+}
+
+/** Provider-specific sign-in logic. Custom providers can supply one as `provider.auth` or `authAdapters`. */
+export interface ProviderAuthAdapter {
+  providerId: string;
+  displayName?: string;
+  scope?: AuthScope;
+  authRequired?: boolean;
+  policyBlocked?: boolean;
+  /** Hosts a sign-in URL printed by the provider may point to (".example.com" = subdomains). */
+  allowedHosts?: string[];
+  testedVersions?: string[];
+  minVersion?: string | null;
+  capabilities?: Record<string, SupportLevel>;
+  notes?: string[];
+  executionModes?: ExecutionModes;
+  detect(): Promise<Omit<InstallationView, 'providerId'>>;
+  methods(status: AuthStatusView | null): AuthMethod[];
+  status(ctx: unknown): Promise<{ status: AuthenticationStatus; account?: { id: string; kind?: string } | null; method?: string | null; required?: boolean; [key: string]: unknown }>;
+  login(ctx: unknown, methodId: string): Promise<unknown>;
+  logout(ctx: unknown, input: { scope: LogoutScope; credentialId?: string | null }): Promise<unknown>;
+  models?(ctx: unknown): Promise<Array<{ id: string; name: string }> | null>;
+  usage?(ctx: unknown): Promise<Omit<UsageStatus, 'providerId'>>;
+  listAccounts?(ctx: unknown): Promise<unknown[]>;
+  switchAccount?(ctx: unknown, credentialId: string): Promise<unknown>;
+}
+
+export interface ProviderAuthOptions {
+  adapters?: ProviderAuthAdapter[];
+  providers?: unknown[];
+  runtimeDir: string;
+  env?: Record<string, string | undefined>;
+  /** Called only with validated https URLs on the provider's allowlist. */
+  openExternal?: (url: string) => unknown;
+  includeAccountIdentifiers?: boolean;
+  statusTtlMs?: number;
+  loginTimeoutMs?: number;
+  quotaHold?: (providerId: string) => { reset_at?: string } | null;
+  logger?: { info(message: string, data?: unknown): void } | null;
+  clientInfo?: { name: string; title?: string; version: string } | null;
+}
+
+export declare class ProviderAuthManager {
+  constructor(options: ProviderAuthOptions);
+  registerAdapter(adapter: ProviderAuthAdapter): string;
+  listProviderIds(): string[];
+  detectProvider(providerId: string, options?: { refresh?: boolean }): Promise<InstallationView>;
+  getProviderVersion(providerId: string, options?: { refresh?: boolean }): Promise<{ providerId: string; version: string | null; compatibility: InstallationView['compatibility']; testedVersions: string[]; minVersion: string | null }>;
+  getAuthStatus(providerId: string, options?: { refresh?: boolean }): Promise<AuthStatusView>;
+  refreshAuthStatus(providerId: string): Promise<AuthStatusView>;
+  getAuthMethods(providerId: string): Promise<AuthMethod[]>;
+  beginLogin(providerId: string, options?: { methodId?: string | null; timeoutMs?: number; openBrowser?: boolean }): LoginHandle;
+  cancelLogin(loginIdOrProviderId: string): boolean;
+  activeLogins(): Array<Pick<LoginHandle, 'id' | 'providerId' | 'methodId' | 'state' | 'startedAt'>>;
+  /** 'global' on a globally shared sign-in requires `confirmGlobal: true` (code confirmation_required otherwise). */
+  logout(providerId: string, options?: { scope?: LogoutScope; confirmGlobal?: boolean; credentialId?: string | null }): Promise<{ providerId: string; scope: LogoutScope; changed: boolean; note?: string }>;
+  listAccounts(providerId: string): Promise<{ supported: boolean; accounts: NonNullable<AuthStatusView['accounts']> }>;
+  switchAccount(providerId: string, credentialId: string, options?: { confirmGlobal?: boolean }): Promise<{ providerId: string; changed: boolean }>;
+  listModels(providerId: string): Promise<{ providerId: string; supported: boolean; source: 'provider_cli' | 'session_catalog' | null; models: Array<{ id: string; name: string }> | null }>;
+  getUsageStatus(providerId: string): Promise<UsageStatus>;
+  getProviderHealth(providerId: string, options?: { refresh?: boolean; includeUsage?: boolean }): Promise<ProviderHealth>;
+  getProviderStates(options?: { providerIds?: string[]; concurrency?: number; refresh?: boolean; onResult?: (health: ProviderHealth | { providerId: string; error: ErrorInfo }) => void }): Promise<Array<ProviderHealth | { providerId: string; error: ErrorInfo }>>;
+  getCompatibilityMatrix(): CompatibilityRow[];
+  describeExecutionModes(providerId: string): ExecutionModes;
+  ownedProcesses(): Array<{ pid: number; command: string; purpose: string; startedAt: string }>;
+  shutdown(): Promise<void>;
+  on(event: 'auth', listener: (event: AuthEvent) => void): this;
+  off(event: 'auth', listener: (event: AuthEvent) => void): this;
+}
+
+export function createProviderAuth(options: ProviderAuthOptions): ProviderAuthManager;
+export function buildBuiltinAuthAdapters(options?: { settings?: () => Record<string, unknown>; env?: Record<string, string | undefined>; runtimeDir?: string | null; platform?: string }): ProviderAuthAdapter[];
+/** Simulated provider (real hidden child process, no account, no network) for tests and UI development. */
+export function mockAuthAdapter(options: { providerId?: string; displayName?: string; home: string; scenario?: 'ok' | 'slow' | 'never' | 'unexpected_prompt' | 'fail' | 'expired' | 'quota' | 'unauthenticated'; installed?: boolean; version?: string; testedVersions?: string[]; minVersion?: string | null; delayMs?: number; scope?: AuthScope; nodePath?: string }): ProviderAuthAdapter;
+export function validateAuthUrl(url: string, options?: { allowedHosts?: string[] }): { ok: true; url: string; display: string } | { ok: false; reason: string; host?: string };
+export function redactAuthText(text: string): string;
+
+export const INSTALLATION: Readonly<Record<string, InstallationStatus>>;
+export const AUTHENTICATION: Readonly<Record<string, AuthenticationStatus>>;
+export const AVAILABILITY: Readonly<Record<string, AvailabilityStatus>>;
+export const SECURITY: Readonly<Record<string, SecurityStatus>>;
+export const AUTH_EVENTS: readonly AuthEventType[];
+export const AUTH_SCOPE: Readonly<Record<string, AuthScope>>;
+export const LOGOUT_SCOPE: Readonly<Record<string, LogoutScope>>;
+export const SUPPORT: Readonly<Record<string, SupportLevel>>;
+
+export interface ProviderPreferencesValue { defaultProvider: string | null; models: Record<string, string | null>; lastSuccessful: { providerId: string; model: string | null; at: string | null } | null }
+export function createProviderPreferences(store: { get(): unknown; set(value: ProviderPreferencesValue): unknown }): {
+  get(): Promise<ProviderPreferencesValue>;
+  setDefaultProvider(providerId: string): Promise<ProviderPreferencesValue>;
+  setDefaultModel(providerId: string, model: string | null): Promise<ProviderPreferencesValue>;
+  recordSuccess(providerId: string, model?: string | null): Promise<ProviderPreferencesValue>;
+};
+/** Explicit provider choice for one task. Fallback only with `allowFallback: true` and `candidates`. */
+export function resolveProviderPreference(input: {
+  request?: { providerId?: string; model?: string; candidates?: string[]; allowFallback?: boolean };
+  preferences?: Partial<ProviderPreferencesValue>;
+  states?: Array<ProviderHealth | { providerId: string; [key: string]: unknown }>;
+}): { providerId: string; model: string | null; fallback: boolean; skipped: Array<{ providerId: string; code: string; reason: string }> };
+
+export interface SchemaLike { type?: string | string[]; required?: string[]; properties?: Record<string, SchemaLike>; additionalProperties?: boolean; items?: SchemaLike; enum?: unknown[]; minLength?: number; maxLength?: number; minItems?: number; maxItems?: number; minimum?: number; maximum?: number }
+/** Throws NativeAgentError('invalid_structured_output') with `details.issues`. */
+export function parseStructuredOutput<T = unknown>(text: string, options?: { schema?: SchemaLike | null }): { value: T };
+export function validateSchema(value: unknown, schema: SchemaLike): Array<{ path: string; message: string }>;
+
+export const CONTRACT_VERSION: string;
+export const compatibility: {
+  CONTRACT_VERSION: string;
+  snapshotPublicApi(api: unknown, options?: { requireDeep?: (relativePath: string) => unknown }): Record<string, unknown>;
+  compareSnapshots(baseline: Record<string, unknown>, current: Record<string, unknown>): { compatible: boolean; breaking: string[]; additions: string[] };
+};
+export const auth: Record<string, unknown>;
+
+export interface CreateAgentOptions {
+  /** Extra provider auth adapters (custom providers). */
+  authAdapters?: ProviderAuthAdapter[];
+  /** Host callback for validated sign-in URLs (e.g. Electron shell.openExternal). */
+  openExternal?: (url: string) => unknown;
+  /** Expose full account identifiers in auth status (default: masked). */
+  includeAccountIdentifiers?: boolean;
+  /** Host-recorded quota holds feed the availability dimension. */
+  quotaHold?: (providerId: string) => { reset_at?: string } | null;
+}
+
+export interface NativeAgent {
+  readonly auth: ProviderAuthManager;
+  detectProvider(providerId: string, options?: { refresh?: boolean }): Promise<InstallationView>;
+  getProviderVersion(providerId: string, options?: { refresh?: boolean }): ReturnType<ProviderAuthManager['getProviderVersion']>;
+  getProviderHealth(providerId: string, options?: { refresh?: boolean; includeUsage?: boolean }): Promise<ProviderHealth>;
+  getProviderStates(options?: Parameters<ProviderAuthManager['getProviderStates']>[0]): ReturnType<ProviderAuthManager['getProviderStates']>;
+  getAuthMethods(providerId: string): Promise<AuthMethod[]>;
+  getAuthStatus(providerId: string, options?: { refresh?: boolean }): Promise<AuthStatusView>;
+  refreshAuthStatus(providerId: string): Promise<AuthStatusView>;
+  beginLogin(providerId: string, options?: { methodId?: string | null; timeoutMs?: number; openBrowser?: boolean }): LoginHandle;
+  cancelLogin(loginIdOrProviderId: string): boolean;
+  logout(providerId: string, options?: { scope?: LogoutScope; confirmGlobal?: boolean; credentialId?: string | null }): ReturnType<ProviderAuthManager['logout']>;
+  listModels(providerId: string): ReturnType<ProviderAuthManager['listModels']>;
+  getUsageStatus(providerId: string): Promise<UsageStatus>;
+  getCompatibilityMatrix(): CompatibilityRow[];
+  on(event: 'auth', listener: (event: AuthEvent) => void): this;
+  on(event: 'event', listener: (event: AgentEvent) => void): this;
+}

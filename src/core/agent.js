@@ -17,6 +17,9 @@ const { normalizeRequest, OPERATIONS } = require('../security/operations');
 const { ToolMonitor, executedWithoutApproval } = require('../security/tool-monitor');
 const { snapshotTree, diffSnapshots } = require('../security/snapshot');
 const { securityEvent } = require('../security/events');
+const { createProviderAuth } = require('../auth/manager');
+const { buildBuiltinAuthAdapters } = require('../auth');
+const { codeOf } = require('../auth/errors');
 
 const SESSION_STATES = Object.freeze([
   'created', 'initializing', 'ready', 'running', 'waiting_permission',
@@ -77,7 +80,54 @@ class NativeAgent extends EventEmitter {
     this.swept = new Set();
     // Tool name → application capability id, for MCP or provider tools that implement app capabilities.
     this.appTools = options.appTools && typeof options.appTools === 'object' ? { ...options.appTools } : null;
+    // Provider authentication (0.2.0): created on first use, never at construction (no process is started).
+    this.authOptions = {
+      includeBuiltin: options.includeBuiltinProviders !== false,
+      adapters: Array.isArray(options.authAdapters) ? options.authAdapters : [],
+      openExternal: typeof options.openExternal === 'function' ? options.openExternal : null,
+      includeAccountIdentifiers: options.includeAccountIdentifiers === true,
+      quotaHold: typeof options.quotaHold === 'function' ? options.quotaHold : null,
+    };
+    this.authManager = null;
   }
+
+  /** Provider authentication manager (see docs/AUTHENTICATION.md). */
+  get auth() {
+    if (!this.authManager) {
+      const o = this.authOptions;
+      const adapters = [
+        ...(o.includeBuiltin ? buildBuiltinAuthAdapters({ settings: this.settings, runtimeDir: this.runtimeDir }) : []),
+        ...[...this.providers.values()].map((p) => p.auth).filter(Boolean),
+        ...o.adapters,
+      ];
+      this.authManager = createProviderAuth({
+        adapters: [],
+        providers: [...this.providers.values()],
+        runtimeDir: this.runtimeDir,
+        openExternal: o.openExternal,
+        includeAccountIdentifiers: o.includeAccountIdentifiers,
+        quotaHold: o.quotaHold,
+        clientInfo: this.clientInfo,
+      });
+      for (const a of adapters) this.authManager.registerAdapter(a);
+      this.authManager.on('auth', (event) => this.emit('auth', event));
+    }
+    return this.authManager;
+  }
+
+  detectProvider(providerId, opts) { return this.auth.detectProvider(providerId, opts); }
+  getProviderVersion(providerId, opts) { return this.auth.getProviderVersion(providerId, opts); }
+  getProviderHealth(providerId, opts) { return this.auth.getProviderHealth(providerId, opts); }
+  getProviderStates(opts) { return this.auth.getProviderStates(opts); }
+  getAuthMethods(providerId) { return this.auth.getAuthMethods(providerId); }
+  getAuthStatus(providerId, opts) { return this.auth.getAuthStatus(providerId, opts); }
+  refreshAuthStatus(providerId) { return this.auth.refreshAuthStatus(providerId); }
+  beginLogin(providerId, opts) { return this.auth.beginLogin(providerId, opts); }
+  cancelLogin(idOrProvider) { return this.auth.cancelLogin(idOrProvider); }
+  logout(providerId, opts) { return this.auth.logout(providerId, opts); }
+  listModels(providerId) { return this.auth.listModels(providerId); }
+  getUsageStatus(providerId) { return this.auth.getUsageStatus(providerId); }
+  getCompatibilityMatrix() { return this.auth.getCompatibilityMatrix(); }
 
   /**
    * Machine-readable security description of a provider in a profile (no verification run).
@@ -212,6 +262,7 @@ class NativeAgent extends EventEmitter {
 
   async shutdown() {
     this.closed = true;
+    if (this.authManager) { try { await this.authManager.shutdown(); } catch { /* continue */ } }
     for (const session of this.sessions.values()) {
       try { await session.close(); } catch { /* continue */ }
     }
@@ -665,6 +716,7 @@ function timeout(ms) {
 function tagged(kind, message) {
   const err = new Error(message);
   err.kind = kind;
+  err.code = codeOf({ kind });
   return err;
 }
 
