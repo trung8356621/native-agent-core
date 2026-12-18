@@ -557,7 +557,10 @@ class AgentSession extends EventEmitter {
       },
     });
     // The library's own runtime directory (ACP trace) may sit inside the workspace; it is not provider output.
+    // The snapshot walks the canonical (long) path; ignore the runtime folder in every form it may be given in
+    // (Windows 8.3 short names such as C:\Users\RUNNER~1, junctions).
     const ignore = [this.agent.runtimeDir];
+    try { const realRuntime = fs.realpathSync.native(this.agent.runtimeDir); if (!ignore.includes(realRuntime)) ignore.push(realRuntime); } catch { /* not created yet */ }
     const before = snapshotTree(this.cwd, { ignore });
     this.turnGuard = guard;
     let result;
