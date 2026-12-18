@@ -51,6 +51,16 @@ Skill Engine (0.2.0, optional):
 - Budgeted context builder that never cuts mandatory rules
 - In-memory and atomic filesystem stores, or your own adapter; TypeScript declarations; stable error codes
 
+Skill ecosystem (0.2.0, optional):
+
+- Every ported skill has three layers: **knowledge** (principles, methods, thresholds, diagnostics — kept even when no tool exists), **requirements** (functional capability tags, levels, `anyOf`/`allOf`, original tool names) and **execution** (steps that could run once tools exist)
+- Host-defined capability taxonomy with versioned contracts, aliases, data modes, deprecation and unverified proposals; Core ships no domain vocabulary
+- Tool registry with implemented, planned and suggested tools, costs, and connection state scoped per user and site
+- Deterministic matcher (no AI): selected tool, alternatives, remediation; free or included tools before paid ones; matching never executes anything
+- Readiness in independent dimensions (knowledge, capabilities, analysis, write, security, data) with explicit counts instead of percentages
+- Event-driven rematching: connect a tool and installed skills improve without porting again
+- Tool demand across installed skills, budgeted knowledge context with deduplication, layer-by-layer version diffs
+
 ## Architecture
 
 ```mermaid
@@ -251,6 +261,24 @@ Keys are scoped by `appId` and `namespace`. The built-in filesystem store writes
 
 A skill is fully compatible only when every required need is `compatible`.
 
+### Knowledge, capabilities and readiness
+
+```js
+const { createCapabilityTaxonomy, createToolRegistry, createSkillEcosystem } = require('@trung8356621/native-agent-core');
+
+const taxonomy = createCapabilityTaxonomy([{ id: 'page.fetch', display_name: 'Fetch a public page', data: { mode: 'live' } }]);
+const tools = createToolRegistry([{ id: 'app.fetcher', implementation: 'implemented', cost: 'included', requires_auth: true, provides: [{ capability: 'page.fetch' }] }]);
+const eco = createSkillEcosystem({ taxonomy, tools, manager: skills });   // manager from createSkillManager({ taxonomy, ... })
+
+tools.setState('app.fetcher', { connection: 'connected', authorized: true }, { userId: 'u1', siteId: 's1' });
+const [readiness] = await eco.readinessAll({ userId: 'u1', siteId: 's1' });
+readiness.dimensions.execution.analysis;       // 'ready' | 'limited' | 'advisory_only' | 'blocked'
+readiness.dimensions.capabilities.coverage;    // { satisfied: 1, total: 1, basis: '…' }
+const ctx = await eco.knowledgeContext({ task: 'summarize a page', budget: 1200 }, { userId: 'u1', siteId: 's1' });
+```
+
+A skill keeps its knowledge when tools are missing; the agent can explain which evidence is needed but never claims a measurement. Details: [docs/skill-ecosystem.md](docs/skill-ecosystem.md).
+
 ### Security model
 
 - Upstream content is data. It is never executed, and it cannot register MCP servers, grant tools or change the host policy.
@@ -315,11 +343,13 @@ Unknown capabilities stay `unknown`. This project is not affiliated with, endors
 | `examples/skill-porting` | Port with `createAgent()`, preview, activate, context |
 | `examples/skill-updates` | Update detection, update port, customizations, rollback |
 | `examples/custom-capabilities` | Capability registry, mapping verification, custom storage |
+| `examples/skill-ecosystem` | Taxonomy, tools, readiness per user and site, rematching without re-porting, demand, knowledge context |
 
 ## Current limitations
 
 - Early `0.x` library. The Skill Engine API may still change before 1.0.
-- AI port quality has only been exercised with a deterministic mock. Review real ports before activating them.
+- Real AI ports have been exercised on five community skills with Antigravity CLI; quality varies by model. Review ports before activating them.
+- Capability matching is only as good as the host's taxonomy and tool declarations. Core does not verify that a declared tool really provides a capability.
 - Requirement detection and injection detection are heuristics; the structural guarantees come from the capability registry and the permission policy.
 - GitHub is the only remote source; trees larger than one GitHub listing need a narrower path.
 - One process per store: the filesystem store is atomic per record but has no cross-process lock.
@@ -332,7 +362,7 @@ Unknown capabilities stay `unknown`. This project is not affiliated with, endors
 ## Documentation
 
 - [Security model](docs/SECURITY_MODEL.md) · [Permissions](docs/PERMISSIONS.md) · [Migrating to 0.2.0](docs/MIGRATION_0.2.md)
-- [Skill Engine](docs/skill-engine.md) · [Native Skill schema](docs/skill-schema.md) · [Skill security](docs/skill-security.md) · [Versioning and updates](docs/skill-versioning.md) · [Adopting 0.2.0](docs/skill-migration.md) · [Migrating from the removed Responses API provider](docs/MIGRATION_RESPONSES_PROVIDER.md)
+- [Skill Engine](docs/skill-engine.md) · [Skill ecosystem: knowledge, capabilities, readiness](docs/skill-ecosystem.md) · [Native Skill schema](docs/skill-schema.md) · [Skill security](docs/skill-security.md) · [Versioning and updates](docs/skill-versioning.md) · [Adopting 0.2.0](docs/skill-migration.md) · [Migrating from the removed Responses API provider](docs/MIGRATION_RESPONSES_PROVIDER.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Public API](docs/PUBLIC_API.md) · [Providers](docs/PROVIDERS.md) · [Session lifecycle](docs/SESSION_LIFECYCLE.md)
 - [MCP](docs/MCP_INTEGRATION.md) · [Legacy permission policy](docs/PERMISSION_POLICY.md) · [Storage and credentials](docs/STORAGE_AND_CREDENTIALS.md)
 - [Mock terminal demo](docs/DEMO.md) · [Testing](docs/TESTING.md) · [Vietnamese README](README.vi.md)

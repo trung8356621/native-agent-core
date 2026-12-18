@@ -1,4 +1,18 @@
-# Native Skill schema 1.0
+# Native Skill schema 1.1
+
+Schema 1.1 is schema 1.0 plus three optional layers — `knowledge_base`, `requirements` and `execution` — described in [skill-ecosystem.md](skill-ecosystem.md). Every 1.0 field below keeps its meaning. `SUPPORTED_SCHEMA_VERSIONS` is `['1.0', '1.1']`; 1.0 documents are migrated in memory when their layers are needed and are never rewritten in storage.
+
+| 1.1 field | Meaning |
+|---|---|
+| `knowledge_base.sections[]` | Typed, traceable knowledge (`type`, `title`, `content`, `origin`, `status`, `source_refs`, `capabilities`, `evidence_required`, `depends_on`, `topics`, `stage`, `mandatory`) |
+| `knowledge_base.gaps[]` | Dropped, unsupported, missing, truncated or rejected content (`kind`, `item`, `note`) |
+| `requirements.items[]` | Functional needs as host capability tags (`capability` or unverified `proposed_capability`, `level`, `access`, `data`, `original[]`, `purpose`, `enables`, `when_missing`, `knowledge_refs`, `mechanism`) |
+| `requirements.groups[]` | `anyOf` / `allOf` compositions of requirement ids |
+| `execution.steps[]` | Ordered steps with the requirement ids they need (`mode`: `executable` or `guidance_only`) |
+
+Executable fields are not allowed in requirements (`adapter`, `command`, `endpoint`, `install`, `mcp_server`, `script`, `credentials`, `permissions`, …); the validator reports them as `forbidden_field`, and requirement derivation drops them.
+
+The sections below document the 1.0 fields.
 
 A Native Skill version is one JSON document. It is stored immutably and used without the upstream source or an AI call. The JSON Schema is exported as `skills.NATIVE_SKILL_JSON_SCHEMA`; the TypeScript type is `NativeSkill` in `src/index.d.ts`.
 

@@ -49,6 +49,14 @@ Skill Engine (0.2.0, tùy chọn):
 - Context builder theo budget, không bao giờ cắt quy tắc bắt buộc
 - Store in-memory và filesystem ghi nguyên tử, hoặc adapter riêng; TypeScript declaration; mã lỗi ổn định
 
+Hệ sinh thái Skill (0.2.0, tùy chọn):
+
+- Mỗi Skill tách ba lớp: **kiến thức** (giữ lại cả khi thiếu công cụ), **yêu cầu** (tag chức năng, mức độ, `anyOf`/`allOf`, tên công cụ gốc) và **thực thi**
+- Taxonomy chức năng do host định nghĩa (hợp đồng có phiên bản, alias, chế độ dữ liệu, deprecation, đề xuất chưa xác minh); Core không chứa từ vựng nghiệp vụ
+- Registry công cụ (đã tích hợp / dự kiến / đề xuất), chi phí, trạng thái kết nối theo người dùng và website
+- Matcher tất định không gọi AI, mức sẵn sàng nhiều chiều không dùng phần trăm, tự tính lại khi kết nối công cụ mà không cần port lại
+- Nhu cầu công cụ, context kiến thức theo budget, so sánh phiên bản theo từng lớp
+
 ## Cài đặt
 
 Cần Node.js 20 trở lên. Package phân phối từ repository GitHub public này, chưa publish lên npm (`private: true`). Hãy pin tag hoặc commit:
@@ -137,7 +145,7 @@ Dự án này không phải đối tác chính thức của các nhà cung cấp
 
 ## Tài liệu
 
-[Mô hình bảo mật](docs/SECURITY_MODEL.md) · [Permission](docs/PERMISSIONS.md) · [Nâng cấp từ 0.1.x](docs/MIGRATION_0.2.md) · [Skill Engine](docs/skill-engine.md) · [Schema](docs/skill-schema.md) · [Bảo mật](docs/skill-security.md) · [Phiên bản](docs/skill-versioning.md) · [Nâng cấp lên 0.2.0](docs/skill-migration.md) · [Kiến trúc](docs/ARCHITECTURE.md) · [Public API](docs/PUBLIC_API.md). Bản tiếng Anh là README chính: [README.md](README.md).
+[Mô hình bảo mật](docs/SECURITY_MODEL.md) · [Permission](docs/PERMISSIONS.md) · [Nâng cấp từ 0.1.x](docs/MIGRATION_0.2.md) · [Skill Engine](docs/skill-engine.md) · [Hệ sinh thái Skill](docs/skill-ecosystem.md) · [Schema](docs/skill-schema.md) · [Bảo mật](docs/skill-security.md) · [Phiên bản](docs/skill-versioning.md) · [Nâng cấp lên 0.2.0](docs/skill-migration.md) · [Kiến trúc](docs/ARCHITECTURE.md) · [Public API](docs/PUBLIC_API.md). Bản tiếng Anh là README chính: [README.md](README.md).
 
 ## Giấy phép
 

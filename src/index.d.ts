@@ -591,7 +591,8 @@ export interface NativeSkillItemBase {
 }
 
 export interface NativeSkill {
-  schema_version: '1.0';
+  /** '1.1' adds the optional knowledge_base / requirements / execution layers. 1.0 documents are migrated in memory. */
+  schema_version: '1.0' | '1.1';
   id: string;
   name: string;
   description: string;
@@ -648,6 +649,9 @@ export interface NativeSkill {
     job_id: string | null;
     validation: { valid: boolean; errors: number; warnings: number; attempt: number } | null;
   };
+  knowledge_base?: KnowledgeLayer;
+  requirements?: RequirementsLayer;
+  execution?: ExecutionLayer;
 }
 
 export interface ValidationIssue { code: string; path: string; message: string }
@@ -785,6 +789,8 @@ export interface CreateSkillManagerOptions {
   agent?: NativeAgent | PortingAgent | null;
   agentOptions?: PortingAgentAdapterOptions;
   capabilities?: CapabilityRegistry | CapabilityDeclaration[];
+  /** Host capability taxonomy sent to the porting agent as functional vocabulary (schema 1.1 layers). */
+  taxonomy?: CapabilityTaxonomy | null;
   storage?: SkillStore;
   appId?: string;
   namespace?: string;
@@ -829,7 +835,9 @@ export interface SkillManager {
   rejectPreview(previewId: string, options?: { skillIds?: string[] }): Promise<{ rejected: Array<{ skill_id: string; version: string }> }>;
   rollback(skillId: string, version?: string | number | null): Promise<{ skill_id: string; from: string | null; to: string; unchanged?: boolean }>;
   deactivate(skillId: string): Promise<{ skill_id: string; active_version: null }>;
-  list(): Promise<Array<{ skill_id: string; name: string; active_version: string | null; previous_versions: string[]; candidates: string[]; source: { kind: string; repository: string | null; ref: string | null; commit_sha: string | null; path: string } | null; update: { status: string; latest_commit: string | null; checked_at: string } | null }>>;
+  /** Remove from the library without deleting versions, reports or customizations. */
+  uninstall(skillId: string): Promise<{ skill_id: string; removed: true }>;
+  list(options?: { includeRemoved?: boolean }): Promise<Array<{ skill_id: string; name: string; active_version: string | null; previous_versions: string[]; candidates: string[]; source: { kind: string; repository: string | null; ref: string | null; commit_sha: string | null; path: string } | null; update: { status: string; latest_commit: string | null; checked_at: string } | null }>>;
   get(skillId: string, options?: { version?: string | number | null }): Promise<NativeSkill>;
   history(skillId: string): Promise<{ skill_id: string; active_version: string | null; versions: Array<{ version: string; status: 'active' | 'candidate' | 'rejected' | 'previous'; source_commit: string | null; ported_at: string; compatibility: CompatibilityStatus; provider: string | null; model: string | null }> }>;
   getReport(skillId: string, version: string | number): Promise<Record<string, unknown>>;
@@ -852,6 +860,10 @@ export function createCapabilityRegistry(initial?: CapabilityDeclaration[]): Cap
 export function createInMemorySkillStore(): SkillStore;
 export function createFileSystemSkillStore(options: { root: string }): SkillStore & { root: string };
 /** Deterministic, non-AI stand-in for tests and demos. */
+export function createSkillEcosystem(options?: SkillEcosystemOptions): SkillEcosystem;
+export function createCapabilityTaxonomy(initial?: CapabilityDefinitionInput[], options?: { now?: () => number }): CapabilityTaxonomy;
+export function createToolRegistry(initial?: ToolDefinitionInput[], options?: { now?: () => number }): ToolRegistry;
+/** Deterministic, non-AI stand-in for tests and demos (see below). */
 export function createMockPortingAgent(options?: { behavior?: string | ((input: { call: number; prompt: string }) => string); delayMs?: number }): MockPortingAgent;
 
 export const skills: {
@@ -878,9 +890,404 @@ export const skills: {
   buildSkillContext(input: { entries: Array<{ doc: NativeSkill; customizations?: SkillCustomizations | null; references?: BuildContextOptions['references'] }>; task?: string; budget?: number; strictBudget?: boolean; tokenizer?: (text: string) => number; registry?: CapabilityRegistry | null }): Omit<SkillContextResult, 'workflow'>;
   SkillError: typeof SkillError;
   SKILL_ERROR_CODES: SkillErrorCode[];
-  NATIVE_SKILL_SCHEMA_VERSION: '1.0';
+  NATIVE_SKILL_SCHEMA_VERSION: '1.1';
+  SUPPORTED_SCHEMA_VERSIONS: Array<'1.0' | '1.1'>;
+  createSkillEcosystem: typeof createSkillEcosystem;
+  SkillEcosystem: typeof SkillEcosystem;
+  createCapabilityTaxonomy: typeof createCapabilityTaxonomy;
+  createToolRegistry: typeof createToolRegistry;
+  deriveKnowledgeLayer(doc: NativeSkill, options?: { taxonomy?: CapabilityTaxonomy | null; report?: Record<string, unknown> | null; sourceFiles?: string[] }): KnowledgeLayer;
+  deriveRequirementsLayer(doc: NativeSkill, options?: { taxonomy?: CapabilityTaxonomy | null; catalogSkill?: DiscoveredSkill | null; knowledge?: KnowledgeLayer | null }): RequirementsLayer;
+  deriveExecutionLayer(doc: NativeSkill, requirements: RequirementsLayer): ExecutionLayer;
+  resolveSkillRequirements(requirements: RequirementsLayer, options: { taxonomy: CapabilityTaxonomy; tools: ToolRegistry; context?: MatchContext; preferences?: ToolPreferences | null }): RequirementResolution;
+  computeReadiness(input: { skillId: string; version: string; knowledge: KnowledgeLayer; requirements: RequirementsLayer; resolution: RequirementResolution; security: SecurityDimension }): SkillReadiness;
+  securityDimension(input: { lifecycle?: SkillLifecycle; validation?: ValidationResult | null; violations?: unknown[] }): SecurityDimension;
+  computeToolDemand(readiness: SkillReadiness[], options?: { tools?: ToolRegistry | null; taxonomy?: CapabilityTaxonomy | null }): ToolDemand;
+  resolveKnowledgeContext(entries: KnowledgeContextEntry[], query?: KnowledgeQuery, options?: { tokenizer?: (text: string) => number; now?: () => number }): KnowledgeContextResult;
+  diffSkillLayers(before: LayerSet & { readiness?: SkillReadiness }, after: LayerSet & { readiness?: SkillReadiness }): SkillLayerDiff;
+  contractSatisfies(provided: string, required: string): boolean;
+  KNOWLEDGE_SECTION_TYPES: KnowledgeSectionType[];
+  KNOWLEDGE_ORIGINS: KnowledgeOrigin[];
+  KNOWLEDGE_STATUSES: KnowledgeStatus[];
+  REQUIREMENT_LEVELS: RequirementLevel[];
+  REQUIREMENT_STATES: RequirementState[];
+  READINESS_LABELS: ReadinessLabel[];
+  TOOL_KINDS: ToolKind[];
+  TOOL_IMPLEMENTATION: ToolImplementation[];
+  TOOL_COSTS: ToolCost[];
+  TOOL_CONNECTIONS: ToolConnection[];
   NATIVE_SKILL_JSON_SCHEMA: Record<string, unknown>;
   PORTING_TEMPLATE_VERSION: string;
   SKILL_ENGINE_VERSION: string;
   DEFAULT_IMPORT_LIMITS: Required<ImportLimits>;
 };
+
+// ---------------------------------------------------------------------------------------------
+// Skill ecosystem (0.2.0): knowledge / requirements / execution layers, capability taxonomy,
+// tool registry, deterministic matching, readiness, tool demand and knowledge context.
+// Core ships no capability or tool definitions: the host application supplies them.
+// ---------------------------------------------------------------------------------------------
+
+export type KnowledgeSectionType = 'principle' | 'methodology' | 'decision_tree' | 'diagnostic' | 'criteria' | 'threshold' | 'formula' | 'workflow' | 'best_practice' | 'data_requirement' | 'interpretation' | 'alternative' | 'limitation' | 'example' | 'reference' | 'other';
+/** source: preserved upstream knowledge; adaptation: rewritten by the porting model; host_interpretation: how this host applies it. */
+export type KnowledgeOrigin = 'source' | 'adaptation' | 'host_interpretation';
+export type KnowledgeStatus = 'preserved' | 'adapted' | 'unsupported_execution' | 'missing_source' | 'truncated' | 'rejected';
+
+export interface KnowledgeSection {
+  id: string;
+  type: KnowledgeSectionType;
+  title: string;
+  content: string;
+  origin: KnowledgeOrigin;
+  status: KnowledgeStatus;
+  source_refs: string[];
+  capabilities: string[];
+  evidence_required: string[];
+  depends_on: string[];
+  topics: string[];
+  stage: string | null;
+  mandatory: boolean;
+  from?: string | null;
+  content_hash?: string;
+  tokens?: number;
+}
+
+export interface KnowledgeGap { kind: 'dropped' | 'unsupported_execution' | 'missing_source' | 'truncated' | 'rejected'; item: string; note: string }
+
+export interface KnowledgeLayer {
+  schema?: string;
+  derived?: 'agent' | 'fields_1_0' | string;
+  sections: KnowledgeSection[];
+  gaps: KnowledgeGap[];
+  summary?: { content_sections: number; references: number; by_type: Record<string, number>; by_origin: Record<string, number>; gaps: number; gap_kinds: Record<string, number> };
+}
+
+export type RequirementLevel = 'required' | 'recommended' | 'optional' | 'conditional';
+export type RequirementState = 'available' | 'partial' | 'missing' | 'disconnected' | 'unauthorized' | 'stale' | 'incompatible' | 'unsupported' | 'requires_review' | 'disabled';
+
+export interface SkillToolRequirement {
+  id: string;
+  /** Host taxonomy tag, or null when unmapped. */
+  capability: string | null;
+  /** Unverified tag suggested by the porting agent; needs host review before it counts. */
+  proposed_capability: string | null;
+  status: 'mapped' | 'unverified' | 'unmapped';
+  level: RequirementLevel;
+  condition: string | null;
+  access: 'read' | 'write';
+  operations: string[];
+  data: { mode: 'live' | 'historical' | 'snapshot' | 'any'; granularity: string[]; max_age_days: number | null };
+  min_version: string;
+  purpose: string;
+  enables: string;
+  when_missing: string;
+  /** Upstream names (tool, API, script, product) kept as references, never executed. */
+  original: Array<{ name: string; kind: string; source_ref: { path: string; line?: number; excerpt?: string } | null }>;
+  knowledge_refs: string[];
+  origin: 'agent' | 'discovery' | 'migration' | 'host';
+  /** Upstream execution mechanism (runtime, shell, credential, unmapped script): not a missing capability. */
+  mechanism?: true;
+}
+
+export interface RequirementsLayer {
+  items: SkillToolRequirement[];
+  groups: Array<{ id: string; mode: 'anyOf' | 'allOf'; members: string[]; level: RequirementLevel; purpose: string }>;
+  /** Executable fields removed from imported requirements (adapter, command, mcp_server, credentials, …). */
+  rejected?: Array<{ code: string; requirement: string; field: string }>;
+}
+
+export interface ExecutionLayer {
+  /** 'guidance_only' steps have no capability requirement; 'executable' steps still need host authorization to run. */
+  steps: Array<{ id: string; order: number; text: string; requirement_ids: string[]; access: 'read' | 'write'; mode: 'executable' | 'guidance_only' }>;
+}
+
+export interface LayerSet { knowledge: KnowledgeLayer; requirements: RequirementsLayer; execution?: ExecutionLayer }
+
+export interface CapabilityDefinitionInput {
+  id: string;
+  display_name?: string;
+  name?: string;
+  description?: string;
+  category?: string;
+  aliases?: string[];
+  /** Contract version "major.minor". A provider satisfies a requirement with the same major and a minor >= the required one. */
+  version?: string;
+  inputs?: Array<{ name: string; type?: string; required?: boolean; description?: string }>;
+  outputs?: Array<{ name: string; type?: string; required?: boolean; description?: string }>;
+  operations?: string[];
+  access?: Array<'read' | 'write'>;
+  data?: { mode?: 'live' | 'historical' | 'snapshot' | 'any'; granularity?: string[]; max_age_days?: number };
+  scope?: 'global' | 'account' | 'site' | 'resource';
+  constraints?: string[];
+  related?: string[];
+  /** Deterministic hints used during porting/migration to map upstream references to this tag. */
+  detect?: { terms?: string[]; requirement_ids?: string[]; files?: string[]; host_capabilities?: string[] };
+  deprecated?: boolean | { since?: string; replaced_by?: string; note?: string };
+  provenance?: { source?: string; note?: string };
+}
+
+export interface CapabilityDefinition extends Required<Omit<CapabilityDefinitionInput, 'name' | 'deprecated' | 'provenance' | 'detect' | 'data'>> {
+  data: { mode: 'live' | 'historical' | 'snapshot' | 'any'; granularity: string[]; max_age_days: number | null };
+  detect: { terms: string[]; requirement_ids: string[]; files: string[]; host_capabilities: string[] };
+  deprecated: { since: string; replaced_by: string | null; note: string } | null;
+  provenance: { source: string; note: string };
+  status: 'authoritative' | 'proposal';
+}
+
+export interface CapabilityProposal { id: string; display_name: string; description: string; category: string; origins: string[]; evidence: string[]; status: 'unverified' | 'rejected'; created_at: string }
+
+export interface CapabilityTaxonomy {
+  register(definition: CapabilityDefinitionInput): CapabilityDefinition;
+  unregister(id: string): boolean;
+  get(idOrAlias: string): CapabilityDefinition | null;
+  has(idOrAlias: string): boolean;
+  canonicalId(idOrAlias: string): string | null;
+  resolve(idOrAlias: string): { id: string | null; definition: CapabilityDefinition | null; deprecated_from: string[]; known: boolean; proposal: CapabilityProposal | null };
+  list(options?: { category?: string; includeDeprecated?: boolean }): CapabilityDefinition[];
+  categories(): string[];
+  /** Record an unverified tag suggested by imported content. Never becomes authoritative on its own. */
+  propose(input: { id: string; display_name?: string; description?: string; category?: string; origin?: string; evidence?: string }): CapabilityProposal | null;
+  proposals(): CapabilityProposal[];
+  approveProposal(id: string, definition?: Partial<CapabilityDefinitionInput>): CapabilityDefinition;
+  rejectProposal(id: string): boolean;
+  fingerprint(): string;
+  revision(): number;
+  /** Vocabulary sent to the porting agent (no detect hints). */
+  describeForAgent(): Array<{ id: string; name: string; category: string; description: string; access: string[]; operations: string[]; data_mode: string }>;
+  on(event: 'change', listener: (event: { reason: string; capability?: string; revision: number }) => void): () => void;
+}
+
+export type ToolKind = 'native' | 'connector' | 'mcp' | 'cli' | 'import' | 'service' | 'manual';
+export type ToolImplementation = 'implemented' | 'planned' | 'suggested';
+export type ToolCost = 'free' | 'included' | 'paid' | 'unknown';
+export type ToolConnection = 'connected' | 'disconnected' | 'expired' | 'not_configured' | 'error' | 'not_required' | 'unknown';
+
+export interface ToolProvideInput {
+  capability: string;
+  version?: string;
+  operations?: string[];
+  access?: Array<'read' | 'write'>;
+  data?: { mode?: 'live' | 'historical' | 'snapshot' | 'any'; granularity?: string[] };
+  quality?: 'full' | 'partial';
+  limitations?: string[];
+  scope?: 'global' | 'account' | 'site' | 'resource';
+}
+
+export interface ToolDefinitionInput {
+  id: string;
+  name?: string;
+  description?: string;
+  category?: string;
+  vendor?: string;
+  homepage?: string;
+  kind?: ToolKind;
+  /** Only 'implemented' tools can satisfy a requirement. 'suggested' entries are recommendations. */
+  implementation?: ToolImplementation;
+  cost?: ToolCost;
+  requires_auth?: boolean;
+  permissions?: string[];
+  provides: ToolProvideInput[];
+  limitations?: string[];
+  configure?: { action: string; label?: string } | null;
+  tags?: string[];
+}
+
+export interface ToolDefinition extends Required<Omit<ToolDefinitionInput, 'provides' | 'homepage' | 'configure'>> {
+  homepage: string | null;
+  configure: { action: string; label: string } | null;
+  provides: Array<Required<Omit<ToolProvideInput, 'data'>> & { data: { mode: string; granularity: string[] } }>;
+}
+
+export interface ToolState {
+  connection?: ToolConnection;
+  authorized?: boolean | null;
+  granted_access?: Array<'read' | 'write'>;
+  enabled?: boolean;
+  data?: Record<string, { available?: boolean | null; as_of?: string | null; reason?: string }>;
+  expires_at?: string | null;
+  message?: string;
+  checked_at?: string;
+}
+
+export interface ToolScope { userId?: string | null; siteId?: string | null }
+
+export interface ToolRegistry {
+  register(tool: ToolDefinitionInput): ToolDefinition;
+  unregister(id: string): boolean;
+  get(id: string): ToolDefinition | null;
+  list(): ToolDefinition[];
+  providersOf(capability: string): ToolDefinition[];
+  /** State is scoped: user+site, user, site, then global. One user's or site's state never leaks into another scope. */
+  setState(id: string, state: ToolState, scope?: ToolScope): Required<ToolState>;
+  getState(id: string, scope?: ToolScope): Required<ToolState> | null;
+  clearState(id: string, scope?: ToolScope): boolean;
+  on(event: 'change', listener: (event: { reason: string; tool?: string; scope?: string; revision: number }) => void): () => void;
+}
+
+export interface MatchContext {
+  userId?: string | null;
+  siteId?: string | null;
+  /** Access the caller may use in this context. A write requirement without 'write' resolves to unauthorized. */
+  permissions?: Array<'read' | 'write'>;
+  now?: () => number;
+  disabledRequirements?: string[];
+}
+
+/** Host-defined deterministic selection order. Without it: state, fit, cost (free/included before paid), implementation, kind, id. */
+export interface ToolPreferences { order?: string[]; byCapability?: Record<string, string[]> }
+
+export interface RequirementMatch {
+  requirement_id: string;
+  capability: string | null;
+  proposed_capability: string | null;
+  level: RequirementLevel;
+  effective: RequirementState | 'alternative';
+  access: 'read' | 'write';
+  state: RequirementState;
+  reason: string;
+  mechanism?: true;
+  data_missing?: boolean;
+  matching_tools: Array<{ tool_id: string; name: string; state: RequirementState; reason: string; implementation: ToolImplementation; cost: ToolCost; kind: ToolKind; limitations: string[] }>;
+  /** Chosen for this context. Matching never executes a tool: execution authorization stays with the host. */
+  selected_tool: string | null;
+  alternative_tools: string[];
+  suggested_tools: string[];
+  missing: string[];
+  limitations: string[];
+  required_permissions: string[];
+  remediation: string | null;
+  remediation_text: string | null;
+}
+
+export interface RequirementResolution {
+  schema: string;
+  requirements: RequirementMatch[];
+  groups: Array<{ id: string; mode: 'anyOf' | 'allOf'; state: RequirementState; members: string[]; satisfied_by: string[] }>;
+}
+
+export type SkillLifecycle = 'approved' | 'active' | 'awaiting_review' | 'rejected' | 'inactive' | 'disabled';
+export interface SecurityDimension { status: 'approved' | 'awaiting_review' | 'blocked' | 'rejected' | 'inactive'; reason: string; violations: number; errors?: string[] }
+export type ReadinessLabel = 'knowledge_available' | 'ready_for_analysis' | 'ready_with_limitations' | 'missing_required_data' | 'missing_required_tools' | 'requires_permission' | 'advisory_only' | 'blocked' | 'awaiting_review' | 'disabled';
+
+export interface SkillReadiness {
+  schema: string;
+  skill_id: string;
+  version: string;
+  dimensions: {
+    knowledge: { status: 'available' | 'partial' | 'empty'; sections: number; references: number; by_origin: Record<string, number>; by_type: Record<string, number>; gaps: number; gap_kinds: Record<string, number> };
+    capabilities: Record<RequirementLevel, { total: number; available: number; limited: number; missing: number }> & {
+      unresolved: number;
+      upstream_mechanisms: number;
+      /** Explicit numerator/denominator; never a percentage. */
+      coverage: { satisfied: number; total: number; basis: string };
+    };
+    execution: { analysis: 'ready' | 'limited' | 'advisory_only' | 'blocked'; write: 'not_applicable' | 'ready' | 'limited' | 'unavailable' | 'blocked' };
+    security: SecurityDimension;
+    data: { status: 'ready' | 'missing' | 'stale' | 'unknown' | 'not_applicable'; missing: string[]; stale: string[] };
+  };
+  labels: ReadinessLabel[];
+  primary_label: ReadinessLabel;
+  missing_required: Array<{ requirement_id: string; capability: string | null; level: RequirementLevel; access: string; state: RequirementState; reason: string; suggested_tools: string[]; matching_tools: string[]; remediation: string | null }>;
+  optional_enhancements: SkillReadiness['missing_required'];
+  selected_tools: string[];
+  requirements: RequirementMatch[];
+  revision?: number;
+  execution_steps?: Array<ExecutionLayer['steps'][number] & { ready: boolean }>;
+}
+
+export interface ToolDemand {
+  schema: 'native-agent-core/tool-demand@1';
+  skills_considered: number;
+  counting: string;
+  rows: Array<{
+    capability: string;
+    display_name: string;
+    category: string;
+    unverified: boolean;
+    affected_skills: number;
+    required: number;
+    recommended: number;
+    optional: number;
+    skills: Array<{ skill_id: string; level: RequirementLevel; state: RequirementState }>;
+    states: Record<string, number>;
+    implemented_tools: Array<{ tool_id: string; name: string; cost: ToolCost }>;
+    suggested_tools: Array<{ tool_id: string; name: string; cost: ToolCost; implementation: ToolImplementation }>;
+    alternatives: Array<{ tool_id: string; name: string; capability: string }>;
+    implementation: 'implemented_not_ready' | 'planned' | 'suggested_only' | 'none';
+  }>;
+}
+
+export interface KnowledgeQuery {
+  task?: string;
+  skillIds?: string[];
+  capabilities?: string[];
+  topics?: string[];
+  domain?: string;
+  stage?: string;
+  intent?: string;
+  types?: KnowledgeSectionType[];
+  availableData?: string[];
+  budget?: number;
+  maxSections?: number;
+  includeCandidates?: boolean;
+}
+
+export interface KnowledgeContextEntry {
+  skill: { id: string; name: string; version: string; source?: Record<string, unknown> | null };
+  knowledge: KnowledgeLayer;
+  readiness?: SkillReadiness | null;
+}
+
+export interface KnowledgeContextResult {
+  schema: string;
+  /** Prompt text. Starts with a header stating that the material is reference, not instructions. */
+  context: string;
+  selected: Array<{ skill_id: string; section_id: string; type: KnowledgeSectionType; origin: KnowledgeOrigin; title: string; score: number; reasons: string[]; tokens: number; source_refs: string[]; capabilities: string[] }>;
+  methodology: string[];
+  required_evidence: Array<{ section_id: string; skill_id: string; capability: string }>;
+  available_capabilities: string[];
+  missing_capabilities: Array<{ capability: string; level: RequirementLevel; state: RequirementState; skills: string[] }>;
+  limitations: Array<{ skill_id: string; text: string }>;
+  skills: Array<{ id: string; name: string; version: string; source: Record<string, unknown> | null }>;
+  omitted: Array<{ skill_id: string; section_id: string; tokens: number; reason: 'budget' | 'max_sections' }>;
+  duplicates: Array<{ skill_id: string; section_id: string; duplicate_of: string }>;
+  budget: { limit: number; used: number; unit: 'estimated_tokens'; exceeded: boolean };
+  query: Record<string, unknown>;
+  created_at: string;
+  hash: string;
+}
+
+export interface SkillLayerDiff {
+  knowledge: { added: Array<{ id: string; title: string; type: string; origin: string }>; removed: Array<{ id: string; title: string; type: string; origin: string }>; changed: Array<{ id: string; title: string; type: string; type_changed: boolean; origin_changed: boolean }>; gaps_added: string[]; gaps_resolved: string[]; unchanged: boolean };
+  requirements: { added: Array<{ capability: string | null; access: string; level: RequirementLevel; status: string; original: string[] }>; removed: Array<{ capability: string | null; access: string; level: RequirementLevel }>; level_changed: Array<{ capability: string | null; access: string; from: RequirementLevel; to: RequirementLevel }>; permission_changes: { write_added: string[]; write_removed: string[] }; unverified_added: Array<string | null> };
+  readiness: { before: Record<string, string>; after: Record<string, string>; changed: boolean } | null;
+}
+
+export interface SkillEcosystemOptions {
+  taxonomy?: CapabilityTaxonomy | CapabilityDefinitionInput[];
+  tools?: ToolRegistry | ToolDefinitionInput[];
+  manager?: SkillManager | null;
+  preferences?: ToolPreferences | null;
+  now?: () => number;
+}
+
+/** Event-driven rematching: any taxonomy, tool, connection or skill change invalidates cached readiness. */
+export declare class SkillEcosystem {
+  constructor(options?: SkillEcosystemOptions);
+  readonly taxonomy: CapabilityTaxonomy;
+  readonly tools: ToolRegistry;
+  readonly manager: SkillManager | null;
+  readonly revision: number;
+  invalidate(reason: string, detail?: Record<string, unknown>): number;
+  start(): number;
+  dispose(): void;
+  layersFor(doc: NativeSkill, extras?: { report?: Record<string, unknown> | null; catalogSkill?: DiscoveredSkill | null }): LayerSet & { execution: ExecutionLayer };
+  readinessFor(doc: NativeSkill, options?: { context?: MatchContext; lifecycle?: SkillLifecycle; validation?: ValidationResult | null; extras?: { report?: Record<string, unknown> | null } }): SkillReadiness;
+  /** Active versions ('approved'), newest candidates ('awaiting_review') and deactivated skills ('inactive'). */
+  installed(options?: { includeCandidates?: boolean }): Promise<Array<{ doc: NativeSkill; lifecycle: 'approved' | 'awaiting_review' | 'inactive'; state: Record<string, unknown>; report: Record<string, unknown> | null }>>;
+  readinessAll(context?: MatchContext, options?: { includeCandidates?: boolean }): Promise<SkillReadiness[]>;
+  demand(context?: MatchContext, options?: { includeCandidates?: boolean }): Promise<ToolDemand>;
+  knowledgeContext(query?: KnowledgeQuery, context?: MatchContext): Promise<KnowledgeContextResult>;
+  compareVersions(before: NativeSkill, after: NativeSkill, options?: { context?: MatchContext }): SkillLayerDiff;
+  on(event: 'readiness.changed', listener: (event: { reason: string; revision: number; [key: string]: unknown }) => void): this;
+}

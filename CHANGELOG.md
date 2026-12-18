@@ -2,6 +2,19 @@
 
 ## 0.2.0 — Unreleased (release review pending)
 
+Skill ecosystem (knowledge / requirements / execution), see [docs/skill-ecosystem.md](docs/skill-ecosystem.md):
+
+- Native Skill schema 1.1 (porting template 1.2.0) adds optional `knowledge_base`, `requirements` and `execution` layers. Schema 1.0 documents stay valid and are migrated in memory; stored versions are never rewritten.
+- Knowledge sections are typed, traceable to upstream paths, and marked by origin (`source`, `adaptation`, `host_interpretation`) and status (`preserved`, `adapted`, `unsupported_execution`, `missing_source`, `truncated`, `rejected`). Missing tools never remove knowledge.
+- `createCapabilityTaxonomy()`: host-defined capability tags with versioned contracts, aliases (conflicts throw `CAPABILITY_CONFLICT`), data modes, granularity, maximum age, access, scope, related capabilities, deprecation and unverified proposals.
+- `createToolRegistry()`: implemented / planned / suggested tools, costs, kinds, and connection, authorization, permission and data state scoped per user and site.
+- `resolveSkillRequirements()`: deterministic matching with `available`, `partial`, `missing`, `disconnected`, `unauthorized`, `stale`, `incompatible`, `unsupported`, `requires_review`, `disabled`; selected tool, alternatives, remediation; free or included tools before paid ones; host preferences.
+- `computeReadiness()`: independent knowledge, capability, analysis, write, security and data dimensions with explicit counts; no percentages.
+- `createSkillEcosystem()`: event-driven rematching on tool, connection, permission, taxonomy and skill changes; `computeToolDemand()`; `resolveKnowledgeContext()` (local BM25-style retrieval, budget, deduplication, untrusted-reference header); `diffSkillLayers()`.
+- Imported requirements cannot carry executable fields (adapter, command, endpoint, install, MCP server, script, credentials, permissions, …); they are dropped and reported as `requirement_field_dropped`. Runtime, shell, credential and unmapped script requirements are marked `mechanism` and are not counted as missing capabilities.
+- `SkillManager.uninstall()` hides a skill without deleting versions; deactivated skills stay installed with lifecycle `inactive`; `list({ includeRemoved })`.
+- New example `examples/skill-ecosystem`.
+
 **Breaking changes** (see [docs/MIGRATION_0.2.md](docs/MIGRATION_0.2.md)):
 
 - The experimental `fosta` provider and the `OpenAiResponsesConnection` Responses API adapter are removed. Native Agent Core focuses on native AI agent runtimes; direct LLM API integrations belong to the host application's provider infrastructure. See [docs/MIGRATION_RESPONSES_PROVIDER.md](docs/MIGRATION_RESPONSES_PROVIDER.md).
