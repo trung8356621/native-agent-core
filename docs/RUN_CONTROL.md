@@ -83,6 +83,8 @@ Enforcement limitations (also exported as `BUDGET_LIMITATIONS`):
   `{ status: 'error', code: <original code> }`.
 - A turn can end `completed` even though a tool was rejected (Antigravity ends the turn after a rejection);
   check `outcome.permissionDenials` and `result.security.calls`.
-- A security violation wins over a budget or cancel reason: the output must be discarded.
+- A security violation wins over a budget or cancel reason: the output must be discarded. A budget stop in a
+  secured session can end this way when the provider had already announced its next tool (the call never reaches
+  a final state, `tool.ambiguous_state`); `outcome.budget` still names the limit and later turns are refused.
 - Each `run()` publishes one `turn.outcome` event `{ outcome, budget }`, also delivered to that run's `onEvent`.
 - `classifyOutcome(value)` classifies any result or error the same way.

@@ -9,6 +9,16 @@ const { createAgent, classifyOutcome, RUN_OUTCOMES, BUDGET_KEYS, ERROR_CODES, EV
 const fake = path.resolve(__dirname, '../fixtures/fake-acp-agent.js');
 const server = (name) => ({ name, type: 'http', url: 'http://127.0.0.1:9/mcp', headers: [] });
 
+// A budget stop cancels a secured turn. If the provider had already announced its next tool, that call has no
+// terminal state when the turn ends and the turn fails closed (tool.ambiguous_state): security wins, and
+// outcome.budget still names the limit. Which one happens depends on timing (seen on Linux CI).
+function assertBudgetStop(value, limit) {
+  const o = value.outcome;
+  assert.ok(o.status === 'budget_exceeded' || (o.status === 'security_violation' && value.kind === 'security_violation'), `unexpected outcome ${o.status}`);
+  assert.equal(o.budget && o.budget.limit, limit);
+  if (o.status === 'budget_exceeded') assert.equal(value.status, 'cancelled');
+}
+
 function setup(t, { id = 'runs', profile = 'restricted', onRequest = () => 'allow', flags = '' } = {}) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'run-control-'));
   const script = path.join(workspace, 'provider.cjs');
@@ -99,11 +109,9 @@ test('maxToolCalls rejects the next call before dispatch and ends the turn', asy
   let asked = 0;
   const s = await setup(t, { onRequest: () => { asked++; return 'allow'; } }).createSession({ budget: { maxToolCalls: 2 } });
   const events = [];
-  const r = await s.run({ prompt: 'CANARY_MCP_MULTI count=4 tool=notes_read_item', onEvent: (e) => events.push(e) });
+  const r = await s.run({ prompt: 'CANARY_MCP_MULTI count=4 tool=notes_read_item', onEvent: (e) => events.push(e) }).catch((e) => e);
   assert.equal(asked, 2);
-  assert.equal(r.status, 'cancelled');
-  assert.equal(r.outcome.status, 'budget_exceeded');
-  assert.equal(r.outcome.budget.limit, 'maxToolCalls');
+  assertBudgetStop(r, 'maxToolCalls');
   assert.equal(r.budget.toolCalls, 3);
   assert.equal(events.filter((e) => e.type === 'budget.exceeded').length, 1);
   // A spent tool budget also blocks the next turn before the model is called.
@@ -117,9 +125,8 @@ test('maxConsecutiveErrors counts failed tool results and resets on success', as
   const ok = await s.run({ prompt: 'CANARY_MCP_MULTI count=2 tool=notes_read_item' });
   assert.equal(ok.outcome.status, 'completed');
   assert.equal(ok.budget.consecutiveErrors, 0);
-  const r = await s.run({ prompt: 'CANARY_MCP_MULTI count=5 fail=1 tool=notes_read_item' });
-  assert.equal(r.outcome.status, 'budget_exceeded');
-  assert.equal(r.outcome.budget.limit, 'maxConsecutiveErrors');
+  const r = await s.run({ prompt: 'CANARY_MCP_MULTI count=5 fail=1 tool=notes_read_item' }).catch((e) => e);
+  assertBudgetStop(r, 'maxConsecutiveErrors');
   assert.equal(asked, 4);
   await assert.rejects(s.run({ prompt: 'hello' }), (e) => e.kind === 'budget_exceeded' && e.outcome.budget.limit === 'maxConsecutiveErrors');
 });
