@@ -582,7 +582,11 @@ class AgentSession extends EventEmitter {
     });
     let state = { verified: true, problems: [] };
     try { state = this.job ? await this.job.inspectState({ phase: 'after' }) : state; } catch (err) { state = { verified: null, problems: [String(err && err.message)] }; }
-    critical.push(...executedWithoutApproval(state.executed, evaluation.calls));
+    // The provider's tool record covers the whole job (every turn of this session): judge only this turn's entries.
+    const executed = Array.isArray(state.executed) ? state.executed : [];
+    const seen = Math.min(this.executedSeen || 0, executed.length);
+    this.executedSeen = executed.length;
+    critical.push(...executedWithoutApproval(executed.slice(seen), evaluation.calls));
     const events = [];
     for (const v of critical) events.push(this.securityEvent(v.type, { sessionId: this.id, turnId: this.turnId, ...v }));
     for (const v of evaluation.violations.filter((x) => !critical.includes(x))) events.push(this.securityEvent(v.type, { sessionId: this.id, turnId: this.turnId, severity: 'warning', ...v }));

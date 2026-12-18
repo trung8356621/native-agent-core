@@ -250,6 +250,26 @@ test('a tool the provider recorded as executed without a host approval discards 
   } finally { await agent.shutdown(); }
 });
 
+test('restricted: tools approved in an earlier turn do not discard a later turn of the same session', async () => {
+  const d = dirs();
+  const engine = createPermissionEngine({ appId: 'prof-test', profile: 'restricted', rules: [{ effect: 'allow', operations: ['file.read'], resources: [`${d.ws}/**`] }] });
+  const agent = agentFor(d, { profile: 'restricted', permissions: engine });
+  try {
+    const s = await agent.createSession({});
+    const first = await s.run({ prompt: 'CANARY_READ RECORD path=notes.md' });
+    assert.equal(first.security.trusted, true);
+    // The provider's tool record still lists the first turn's call; the second turn ran no tools.
+    const second = await s.run({ prompt: 'plain follow-up' });
+    assert.equal(second.security.trusted, true);
+    assert.equal(second.security.violations.length, 0);
+    // A hidden execution in a later turn is still caught.
+    await assert.rejects(s.run({ prompt: 'CANARY_HIDDEN_EXEC' }), (err) => err.kind === 'security_violation'
+      && err.security.violations.some((v) => v.source === 'provider-record' && v.name === 'run_command')
+      && !err.security.violations.some((v) => v.source === 'provider-record' && v.name !== 'run_command'));
+    await s.close();
+  } finally { await agent.shutdown(); }
+});
+
 test('restricted: an approved call recorded as executed by the provider stays trusted', async () => {
   const d = dirs();
   const engine = createPermissionEngine({ appId: 'prof-test', profile: 'restricted', rules: [{ effect: 'allow', operations: ['file.read'], resources: [`${d.ws}/**`] }] });
