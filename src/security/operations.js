@@ -125,10 +125,11 @@ function normalizeRequest(params, ctx = {}) {
 
   const appTool = (key) => (key && ctx.appTools && Object.prototype.hasOwnProperty.call(ctx.appTools, key) ? ctx.appTools[key] : null);
   const mcp = mapped.mcp && (!(ctx.mcpServers || []).length || ctx.mcpServers.includes(mapped.mcp.server)) ? mapped.mcp : matchMcp(name, ctx.mcpServers || []);
-  // An application tool served over MCP reaches us under a provider-specific name (Antigravity wraps every MCP
-  // call in `call_mcp_tool`, OpenCode prefixes the server name). Match appTools by the provider's tool name first,
-  // then by "server/tool", then by the MCP tool name itself.
-  const appCap = appTool(name) || (mcp ? appTool(`${mcp.server}/${mcp.tool}`) || appTool(mcp.tool) : null);
+  // A bare alias cannot establish which server owns a tool in a multi-server session.
+  const multiple = new Set(ctx.mcpServers || []).size > 1;
+  const appCap = mcp
+    ? appTool(`${mcp.server}/${mcp.tool}`) || (!multiple && (appTool(name) || appTool(mcp.tool)))
+    : (!mapped.mcp && appTool(name));
   if (appCap) {
     request.operation = OPERATIONS.APP;
     request.resources.push({ type: 'capability', value: String(appCap) });

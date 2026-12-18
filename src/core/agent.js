@@ -77,6 +77,9 @@ class NativeAgent extends EventEmitter {
       : (options.permissions && typeof options.permissions === 'object'
         ? createPermissionEngine({ appId: this.appId, profile: 'restricted', ...options.permissions })
         : null);
+    if (this.permissionEngine && this.permissionEngine.appId !== this.appId) {
+      throw tagged('permission_denied', 'Permission engine belongs to another application.');
+    }
     this.swept = new Set();
     // Tool name → application capability id, for MCP or provider tools that implement app capabilities.
     this.appTools = options.appTools && typeof options.appTools === 'object' ? { ...options.appTools } : null;
@@ -369,6 +372,7 @@ class AgentSession extends EventEmitter {
       this.engine = agent.permissionEngine || createPermissionEngine({ appId: agent.appId, profile: 'restricted', interactive: false });
       if (this.engine.profile.id !== this.profile) throw tagged('invalid_config', `The permission engine profile (${this.engine.profile.id}) does not match the session profile (${this.profile}).`);
     }
+    this.sessionUser = this.engine.userId;
     this.onEngineEvent = (event) => { if (event.sessionId === this.id) agent.publish(this, 'security', { security: event }); };
     this.engine.on('event', this.onEngineEvent);
     const detected = this.provider.detect ? await this.provider.detect() : { available: true };
@@ -388,7 +392,7 @@ class AgentSession extends EventEmitter {
     const policy = () => ({ mode: this.profile === 'skill-porting' ? 'reject_all' : 'delegate', permissionTimeoutMs: timeoutMs });
     this.conn = this.provider.connect(detected, policy, { job: this.job });
     this.ownConnection = true;
-    this.conn.on('exit', () => { if (this.turnGuard) this.turnGuard.exited = true; });
+    this.conn.on('exit', () => { if (this.turnGuard) { this.turnGuard.exited = true; this.turnGuard.abort.abort(); } });
     await this.conn.start();
     try { this.cwd = fs.realpathSync.native(this.job.cwd); } catch { this.cwd = this.job.cwd; }
   }
@@ -426,6 +430,7 @@ class AgentSession extends EventEmitter {
         throw err;
       }
       const mcpServers = this.agent.mcp.sessionEntries();
+      this.serverNames = mcpServers.map(s => s.name);
       if (mcpServers.some((s) => s.type === 'http') && this.conn.info && this.conn.info.mcpHttp === false) {
         throw tagged('unsupported', 'Provider does not support HTTP MCP.');
       }
@@ -467,6 +472,11 @@ class AgentSession extends EventEmitter {
     if (this.listenersBound || !this.conn) return;
     this.onProviderEvent = (sessionId, event) => {
       if (sessionId !== this.providerSessionId) return;
+      if (this.secured && (this.closing || this.sessionUser !== this.engine.userId)) {
+        if (event.type === 'approval.required') this.conn.resolvePermission(event.requestKey, false);
+        if (this.running && !this.turnGuard?.halted) this.cancel();
+        return;
+      }
       if (this.secured && this.onSecuredEvent(event) === false) return;
       const mapped = normalizeProviderEvent(event);
       if (event.type === 'approval.required') this.state = 'waiting_permission';
@@ -511,12 +521,16 @@ class AgentSession extends EventEmitter {
 
   async decideSecured(event) {
     const guard = this.turnGuard;
+    if (!guard || guard.abort.signal.aborted || this.sessionUser !== this.engine.userId) {
+      try { this.conn.resolvePermission(event.requestKey, false); } catch { /* closed */ }
+      return;
+    }
     let result = { decision: 'reject' };
     try {
       const request = normalizeRequest(event.request || {}, {
         cwd: this.cwd,
         mapper: this.provider.security.mapper,
-        mcpServers: this.agent.mcp.list().map((s) => s.name),
+        mcpServers: this.serverNames,
         appTools: this.agent.appTools || null,
       });
       result = await this.engine.evaluate(request, {
@@ -531,13 +545,21 @@ class AgentSession extends EventEmitter {
     } catch {
       result = { decision: 'reject' };
     }
-    const allow = result.decision === 'allow' && !(guard && guard.halted);
+    const allow = result.decision === 'allow' && guard === this.turnGuard && !guard.abort.signal.aborted && this.sessionUser === this.engine.userId;
     if (guard && event.toolCallId) guard.monitor.onPermission({ toolCallId: event.toolCallId, decision: allow ? 'allow' : 'reject' });
     try { this.conn.resolvePermission(event.requestKey, allow); } catch { /* provider gone */ }
   }
 
   async run(args = {}) {
+    if (this.closing || this.state === 'closed') throw tagged('offline', 'Session closed.');
+    if (this.turnGuard || this.auditing) throw tagged('busy', 'Turn in progress.');
+    if (this.secured && this.engine.userId !== this.sessionUser) throw tagged('permission_denied', 'Recreate this session after switching accounts.');
     if (!this.secured) return this.runTurn(args);
+    this.auditing = true;
+    try { return await this.#runSecured(args); } finally { this.auditing = false; }
+  }
+
+  async #runSecured(args) {
     if (this.running) throw tagged('busy', 'A turn is already running in this session.');
     if (!this.job) throw tagged('offline', 'Secured session has no active job.');
     const guard = {
@@ -570,6 +592,7 @@ class AgentSession extends EventEmitter {
     } catch (err) {
       failure = err;
     } finally {
+      guard.abort.abort();
       this.turnGuard = null;
     }
     const evaluation = guard.monitor.evaluate();
@@ -610,6 +633,7 @@ class AgentSession extends EventEmitter {
       err.security = security;
       throw err;
     }
+    if (this.sessionUser !== this.engine.userId) throw tagged('permission_denied', 'Account changed during turn.');
     if (failure) {
       failure.security = security;
       throw failure;
@@ -622,6 +646,8 @@ class AgentSession extends EventEmitter {
     if (this.running) throw tagged('busy', 'A turn is already running in this session.');
     const text = String(prompt || '');
     if (!text.trim()) throw tagged('unsupported', 'Prompt is empty.');
+    const cancelledBeforeStart = () => ({ status: 'cancelled', text: '', turnId: crypto.randomUUID() });
+    if (signal && signal.aborted) return cancelledBeforeStart();
     if (model) {
       const options = typeof this.conn.sessionConfigOptions === 'function' ? await this.conn.sessionConfigOptions(this.providerSessionId) : this.configOptions;
       const catalog = catalogView(options || []);
@@ -631,6 +657,8 @@ class AgentSession extends EventEmitter {
       for (const step of steps) await this.conn.setConfigOption(this.providerSessionId, step.configId, step.value);
       void catalog;
     }
+    if (this.secured && this.sessionUser !== this.engine.userId) throw tagged('permission_denied', 'Account changed.');
+    if (this.closing || (signal && signal.aborted) || this.turnGuard?.abort.signal.aborted) return cancelledBeforeStart();
     this.running = true;
     this.state = 'running';
     this.turnId = crypto.randomUUID();
@@ -651,10 +679,13 @@ class AgentSession extends EventEmitter {
     try {
       const promptPromise = this.conn.prompt(this.providerSessionId, text);
       const result = timeoutMs > 0
-        ? await Promise.race([promptPromise, timeout(timeoutMs)])
+        ? await Promise.race([promptPromise, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(tagged('timeout', `Turn timed out after ${timeoutMs} ms`)), timeoutMs);
+        })])
         : await promptPromise;
+      if (this.secured && this.sessionUser !== this.engine.userId) throw tagged('permission_denied', 'Account changed.');
       const output = chunks.join('');
-      if (result === 'cancelled') {
+      if (result === 'cancelled' || this.turnGuard?.halted || this.closing) {
         this.state = 'cancelled';
         return { status: 'cancelled', text: output, turnId: this.turnId };
       }
@@ -663,7 +694,7 @@ class AgentSession extends EventEmitter {
       return { status: 'completed', text: output, turnId: this.turnId, stopReason: result };
     } catch (err) {
       if (err && err.kind === 'timeout') {
-        try { this.conn.cancel(this.providerSessionId); } catch { /* already stopping */ }
+        try { this.cancel(); } catch { /* already stopping */ }
       }
       const cancelled = err && (err.kind === 'cancelled' || (signal && signal.aborted));
       this.state = cancelled ? 'cancelled' : 'failed';
@@ -675,31 +706,40 @@ class AgentSession extends EventEmitter {
       if (signal) signal.removeEventListener('abort', onAbort);
       this.agent.off('event', forward);
       this.running = false;
-      if (this.state === 'running' || this.state === 'waiting_permission') this.state = 'ready';
+      if (this.closing) this.state = 'closed';
+      else if (this.state === 'running' || this.state === 'waiting_permission') this.state = 'ready';
       else if (this.state !== 'closed') this.state = this.state === 'failed' || this.state === 'cancelled' || this.state === 'completed' ? 'ready' : this.state;
     }
   }
 
   cancel() {
+    if (this.turnGuard) {
+      this.turnGuard.halted = true;
+      this.turnGuard.abort.abort();
+    }
     if (!this.conn || !this.providerSessionId) return false;
     return this.conn.cancel(this.providerSessionId);
   }
 
   resolvePermission(requestKey, allow) {
-    if (!this.conn) return false;
+    if (this.secured || this.closing || !this.conn) return false;
     return this.conn.resolvePermission(requestKey, allow);
   }
 
   async close() {
-    if (this.state === 'closed') return;
-    if (this.running) this.cancel();
-    if (this.conn && this.onProviderEvent) this.conn.off('session-event', this.onProviderEvent);
-    this.listenersBound = false;
-    if (this.secured) await this.disposeJob('session_closed').catch(() => {});
-    this.state = 'closed';
-    this.agent.storage.sessions && this.agent.storage.sessions.delete(this.id);
-    this.agent.publish(this, 'session.closed', { state: 'closed' });
-    this.removeAllListeners();
+    if (this.closing) return this.closing;
+    this.closing = Promise.resolve().then(async () => {
+      if (this.running || this.turnGuard) this.cancel();
+      if (this.conn && this.onProviderEvent) this.conn.off('session-event', this.onProviderEvent);
+      this.listenersBound = false;
+      if (this.secured) await this.disposeJob('session_closed').catch(() => {});
+      this.state = 'closed';
+      this.agent.sessions.delete(this.id);
+      this.agent.storage.sessions && this.agent.storage.sessions.delete(this.id);
+      this.agent.publish(this, 'session.closed', { state: 'closed' });
+      this.removeAllListeners();
+    });
+    return this.closing;
   }
 }
 
@@ -712,12 +752,6 @@ function isAncestor(dir, file) {
   const f = process.platform === 'win32' ? file.toLowerCase() : file;
   const rel = path.relative(d, f);
   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
-
-function timeout(ms) {
-  return new Promise((_, reject) => {
-    setTimeout(() => reject(tagged('timeout', `Turn timed out after ${ms} ms`)), ms);
-  });
 }
 
 function tagged(kind, message) {

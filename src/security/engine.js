@@ -147,6 +147,8 @@ class PermissionEngine extends EventEmitter {
   }
 
   async decide(request, ctx) {
+    const user = this.userId;
+    const revoked = () => user !== this.userId || (ctx.signal && ctx.signal.aborted);
     const reject = (layer, reason, extra = {}) => ({ decision: 'reject', layer, reason, scope: null, protected: false, ...extra });
     const allow = (layer, reason, scope = null) => ({ decision: 'allow', layer, reason, scope, protected: false });
     if (!request || typeof request !== 'object') return reject(LAYERS.PROVIDER, 'invalid request');
@@ -182,6 +184,7 @@ class PermissionEngine extends EventEmitter {
       }
     }
     const stored = await this.storedRules();
+    if (revoked()) return reject(LAYERS.DEFAULT, 'permission context revoked');
     for (const r of resources) {
       if (this.rules.some((rule) => rule.effect === 'exclude' && rule.operations.includes(request.operation) && rule.resources.some((p) => this.matches(p, r)))) {
         return reject(LAYERS.EXCLUSION, 'excluded by application rule');
@@ -213,6 +216,7 @@ class PermissionEngine extends EventEmitter {
     if (!interactive || !this.profile.interactive) return reject(LAYERS.DEFAULT, 'unknown request in an unattended run');
     if (!callback) return reject(LAYERS.DEFAULT, 'no permission callback is registered');
     const answer = await this.ask(request, ctx, callback);
+    if (revoked()) return reject(LAYERS.DEFAULT, 'permission context revoked');
     if (!answer) return reject(LAYERS.HOST, 'the permission callback failed, timed out or was cancelled');
     if (answer.decision !== 'allow') {
       if (answer.scope !== SCOPES.ONCE) this.remember(request, 'exclude', answer.scope, ctx);
@@ -237,7 +241,7 @@ class PermissionEngine extends EventEmitter {
         sessionId: ctx.sessionId || null,
         scopes: this.profile.allowsPersistentRules && this.userId ? [SCOPES.ONCE, SCOPES.SESSION, SCOPES.PERSISTENT] : [SCOPES.ONCE, SCOPES.SESSION],
       });
-      const pending = Promise.resolve().then(() => callback(view, { sessionId: ctx.sessionId || null, signal: ctx.signal || null }));
+      const pending = Promise.resolve().then(() => ctx.signal && ctx.signal.aborted ? null : callback(view, { sessionId: ctx.sessionId || null, signal: ctx.signal || null }));
       const guards = [new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); if (timer.unref) timer.unref(); })];
       if (ctx.signal) {
         if (ctx.signal.aborted) return null;

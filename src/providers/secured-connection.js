@@ -70,6 +70,7 @@ class SecuredConnection extends EventEmitter {
     this.profile = profile;
     this.workspace = workspace;
     this.appId = appId || engine.appId || 'app';
+    if (engine.appId && engine.appId !== this.appId) throw tagged('permission_denied', 'Mismatched permission engine.');
     this.jobsDir = jobsDir;
     this.mcpServerNames = typeof mcpServers === 'function' ? mcpServers : () => [];
     this.appTools = appTools;
@@ -207,7 +208,7 @@ class SecuredConnection extends EventEmitter {
     if (!sessionId) return;
     let real = cwd;
     try { real = fs.realpathSync.native(cwd); } catch { /* keep as given */ }
-    this.sessions.set(sessionId, { cwd: real, mcpServers, monitor: this.newMonitor(sessionId) });
+    this.sessions.set(sessionId, { cwd: real, mcpServers, user: this.engine.userId, monitor: this.newMonitor(sessionId) });
   }
 
   newMonitor(sessionId) {
@@ -229,10 +230,15 @@ class SecuredConnection extends EventEmitter {
     const inner = this.requireInner();
     const state = this.sessions.get(sessionId);
     if (!state) throw tagged('invalid_session', 'Unknown session for this secured connection.');
+    if (state.user !== this.engine.userId) throw tagged('permission_denied', 'Account changed.');
+    if (state.controller) throw tagged('busy', 'Turn in progress.');
+    state.controller = new AbortController();
     state.monitor = this.newMonitor(sessionId);
     try {
       return await inner.prompt(sessionId, text, options);
     } finally {
+      state.controller.abort();
+      state.controller = null;
       const evaluation = state.monitor.evaluate();
       for (const v of evaluation.violations.filter((x) => !x.confirmed)) this.publish(sessionId, v.type, { sessionId, ...v });
       const extra = await this.checkProviderState(sessionId);
@@ -287,6 +293,11 @@ class SecuredConnection extends EventEmitter {
 
   async decide(sessionId, event) {
     const state = this.sessions.get(sessionId);
+    const controller = state && state.controller;
+    if (!controller || controller.signal.aborted || state.user !== this.engine.userId) {
+      this.inner?.resolvePermission(event.requestKey, false);
+      return;
+    }
     let allow = false;
     let request = null;
     try {
@@ -298,15 +309,16 @@ class SecuredConnection extends EventEmitter {
       });
       const result = await this.engine.evaluate(request, {
         sessionId,
+        signal: controller.signal,
         background: this.background,
         providerRestriction: this.security.restriction,
         onRequest: this.hostCallback,
       });
-      allow = result.decision === 'allow';
+      allow = result.decision === 'allow' && !controller.signal.aborted && state.user === this.engine.userId;
     } catch {
       allow = false;
     }
-    if (state && event.toolCallId) state.monitor.onPermission({ toolCallId: event.toolCallId, decision: allow ? 'allow' : 'reject' });
+    if (state.controller === controller && event.toolCallId) state.monitor.onPermission({ toolCallId: event.toolCallId, decision: allow ? 'allow' : 'reject' });
     if (allow && event.toolCallId) this.allowedCalls.add(event.toolCallId);
     try { this.inner && this.inner.resolvePermission(event.requestKey, allow); } catch { /* provider gone */ }
   }
@@ -364,6 +376,7 @@ class SecuredConnection extends EventEmitter {
   }
 
   cancel(sessionId) {
+    this.sessions.get(sessionId)?.controller?.abort();
     for (const [key, pending] of this.hostRequests) if (pending.sessionId === sessionId) this.answerHost(key, null);
     return this.inner ? this.inner.cancel(sessionId) : false;
   }
@@ -388,6 +401,7 @@ class SecuredConnection extends EventEmitter {
   }
 
   async dispose(reason) {
+    for (const state of this.sessions.values()) state.controller?.abort();
     const inner = this.inner;
     this.inner = null;
     if (inner) {
