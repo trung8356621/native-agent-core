@@ -35,6 +35,8 @@ class SkillManager extends EventEmitter {
     this.namespace = options.namespace || 'default';
     this.store = scopeStore(options.storage || createInMemorySkillStore(), { appId: this.appId, namespace: this.namespace });
     this.capabilities = asRegistry(options.capabilities || []);
+    /** Optional host capability taxonomy (functional vocabulary) sent to the porting agent. */
+    this.taxonomy = options.taxonomy || null;
     this.agentOptions = options.agentOptions || {};
     this.rawAgent = options.agent || null;
     this.agent = null;
@@ -248,6 +250,7 @@ class SkillManager extends EventEmitter {
               skill,
               snapshot,
               registry: this.capabilities,
+              taxonomy: this.taxonomy,
               policy: this.policy,
               hostGuidance: job.options.hostGuidance != null ? job.options.hostGuidance : this.hostGuidance,
               version,
@@ -283,6 +286,7 @@ class SkillManager extends EventEmitter {
             state.candidates = [...new Set([...(state.candidates || []), String(version)])];
             state.source = trackingFor(skill, snapshot);
             state.name = ported.doc.name;
+            state.removed = false;
             await this.writeState(state);
             return { version, doc: ported.doc, validation: ported.validation };
           });
@@ -409,6 +413,7 @@ class SkillManager extends EventEmitter {
         state.active_version = req.version;
         state.candidates = (state.candidates || []).filter((v) => v !== req.version);
         state.activated_at = nowIso(this.now);
+        state.removed = false;
         state.license_acknowledged = lic !== true ? true : (state.license_acknowledged || false);
         await this.writeState(state);
         activated.push({ skill_id: req.skillId, version: req.version, warnings: validation.warnings.map((w) => w.code) });
@@ -436,6 +441,7 @@ class SkillManager extends EventEmitter {
         state.rejected = [...new Set([...(state.rejected || []), item.candidate_version])];
         await this.writeState(state);
         rejected.push({ skill_id: item.skill_id, version: item.candidate_version });
+        this.emitEvent('skill.rejected', { skillId: item.skill_id, version: item.candidate_version });
       });
     }
     return { rejected };
@@ -470,15 +476,35 @@ class SkillManager extends EventEmitter {
       if (state.active_version) state.previous_versions = [...(state.previous_versions || []).filter((v) => v !== state.active_version), state.active_version];
       state.active_version = null;
       await this.writeState(state);
+      this.emitEvent('skill.deactivated', { skillId });
       return { skill_id: skillId, active_version: null };
     });
   }
 
-  async list() {
+  /**
+   * Remove a skill from the library. Nothing is deleted: versions, reports and customizations stay
+   * in storage for audit and the skill can be restored by importing or activating it again.
+   */
+  async uninstall(skillId) {
+    return this.withLock(skillId, async () => {
+      const state = await this.readState(skillId);
+      if (!state) throw skillError('SKILL_NOT_FOUND', `Skill ${skillId} is not installed.`);
+      if (state.active_version) state.previous_versions = [...(state.previous_versions || []).filter((v) => v !== state.active_version), state.active_version];
+      state.active_version = null;
+      state.removed = true;
+      state.removed_at = nowIso(this.now);
+      await this.writeState(state);
+      this.emitEvent('skill.deactivated', { skillId, removed: true });
+      return { skill_id: skillId, removed: true };
+    });
+  }
+
+  async list({ includeRemoved = false } = {}) {
     const keys = await this.store.list('skills');
     const out = [];
     for (const key of keys.filter((k) => /^skills\/[^/]+\/state$/.test(k))) {
       const s = await this.store.get(key);
+      if (s.removed && !includeRemoved) continue;
       out.push({
         skill_id: s.skill_id,
         name: s.name || s.skill_id,
@@ -487,6 +513,9 @@ class SkillManager extends EventEmitter {
         candidates: s.candidates || [],
         source: s.source ? { kind: s.source.kind, repository: s.source.repository, ref: s.source.ref, commit_sha: s.source.commit_sha, path: s.source.path } : null,
         update: s.update || null,
+        removed: !!s.removed,
+        activated_at: s.activated_at || null,
+        updated_at: s.updated_at || null,
       });
     }
     return out;

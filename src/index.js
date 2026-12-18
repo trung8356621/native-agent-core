@@ -70,5 +70,8 @@ module.exports = {
   createInMemorySkillStore: skills.createInMemorySkillStore,
   createFileSystemSkillStore: skills.createFileSystemSkillStore,
   createMockPortingAgent: skills.createMockPortingAgent,
+  createSkillEcosystem: skills.createSkillEcosystem,
+  createCapabilityTaxonomy: skills.createCapabilityTaxonomy,
+  createToolRegistry: skills.createToolRegistry,
   SkillError: skills.SkillError,
 };

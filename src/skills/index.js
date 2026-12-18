@@ -20,6 +20,16 @@ const { createMockPortingAgent } = require('./mock-agent');
 const { createSkillManager, SkillManager } = require('./manager');
 const { detectLicense } = require('./license');
 const { redactSecrets } = require('./util');
+const taxonomy = require('./taxonomy');
+const tools = require('./tools');
+const knowledge = require('./knowledge');
+const requirements = require('./requirements');
+const matcher = require('./matcher');
+const readiness = require('./readiness');
+const { computeToolDemand } = require('./demand');
+const { resolveKnowledgeContext } = require('./knowledge-context');
+const layerDiff = require('./layer-diff');
+const { createSkillEcosystem, SkillEcosystem } = require('./ecosystem');
 
 module.exports = {
   createSkillManager,
@@ -51,4 +61,30 @@ module.exports = {
   PORTING_TEMPLATE_VERSION: schema.PORTING_TEMPLATE_VERSION,
   SKILL_ENGINE_VERSION: schema.ENGINE_VERSION,
   DEFAULT_IMPORT_LIMITS: sources.DEFAULT_LIMITS,
+  SUPPORTED_SCHEMA_VERSIONS: schema.SUPPORTED_SCHEMA_VERSIONS,
+  // Skill ecosystem (knowledge / requirements / execution layers, capability tags, tools, readiness).
+  createSkillEcosystem,
+  SkillEcosystem,
+  createCapabilityTaxonomy: taxonomy.createCapabilityTaxonomy,
+  createToolRegistry: tools.createToolRegistry,
+  deriveKnowledgeLayer: knowledge.deriveKnowledgeLayer,
+  deriveRequirementsLayer: requirements.deriveRequirementsLayer,
+  deriveExecutionLayer: requirements.deriveExecutionLayer,
+  resolveSkillRequirements: matcher.resolveSkillRequirements,
+  computeReadiness: readiness.computeReadiness,
+  securityDimension: readiness.securityDimension,
+  computeToolDemand,
+  resolveKnowledgeContext,
+  diffSkillLayers: layerDiff.diffSkillLayers,
+  contractSatisfies: taxonomy.contractSatisfies,
+  KNOWLEDGE_SECTION_TYPES: knowledge.KNOWLEDGE_SECTION_TYPES,
+  KNOWLEDGE_ORIGINS: knowledge.KNOWLEDGE_ORIGINS,
+  KNOWLEDGE_STATUSES: knowledge.KNOWLEDGE_STATUSES,
+  REQUIREMENT_LEVELS: requirements.REQUIREMENT_LEVELS,
+  REQUIREMENT_STATES: matcher.REQUIREMENT_STATES,
+  READINESS_LABELS: readiness.READINESS_LABELS,
+  TOOL_KINDS: tools.TOOL_KINDS,
+  TOOL_IMPLEMENTATION: tools.TOOL_IMPLEMENTATION,
+  TOOL_COSTS: tools.TOOL_COSTS,
+  TOOL_CONNECTIONS: tools.TOOL_CONNECTIONS,
 };

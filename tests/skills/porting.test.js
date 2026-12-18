@@ -107,8 +107,10 @@ test('port creates a validated candidate and never activates it', async () => {
   const listed = await manager.list();
   assert.ok(listed.every((s) => s.active_version === null), 'nothing is active after port');
   const doc = await manager.get('alpha-writing', { version: '1' });
-  assert.equal(doc.schema_version, '1.0');
-  assert.equal(doc.provenance.porting_template_version, '1.1.0');
+  assert.equal(doc.schema_version, '1.1');
+  assert.equal(doc.provenance.porting_template_version, '1.2.0');
+  assert.ok(Array.isArray(doc.knowledge_base.sections) && doc.knowledge_base.sections.length > 0, '1.1 docs carry a knowledge layer');
+  assert.ok(Array.isArray(doc.requirements.items) && Array.isArray(doc.execution.steps));
   assert.equal(doc.provenance.provider, 'mock');
   assert.equal(doc.provenance.capability_fingerprint, manager.capabilities.fingerprint());
   assert.ok(doc.references.some((r) => r.path === 'shared/glossary.md' && r.shared));

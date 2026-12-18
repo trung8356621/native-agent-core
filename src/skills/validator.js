@@ -1,6 +1,6 @@
 'use strict';
 
-const { NATIVE_SKILL_SCHEMA_VERSION, ITEM_ID_PATTERN } = require('./schema');
+const { NATIVE_SKILL_SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, KNOWLEDGE_TYPES, ITEM_ID_PATTERN } = require('./schema');
 const { asRegistry } = require('./capabilities');
 const { containsSecret, sha256 } = require('./util');
 
@@ -77,7 +77,7 @@ function validateNativeSkill(doc, options = {}) {
   const allowedPermissions = new Set((policy.allowedPermissions || ['read']).map(String));
 
   // Structure.
-  if (doc.schema_version !== NATIVE_SKILL_SCHEMA_VERSION) err('schema_version', 'schema_version', `Expected schema_version ${NATIVE_SKILL_SCHEMA_VERSION}.`);
+  if (!SUPPORTED_SCHEMA_VERSIONS.includes(doc.schema_version)) err('schema_version', 'schema_version', `Expected schema_version ${SUPPORTED_SCHEMA_VERSIONS.join(' or ')} (current ${NATIVE_SKILL_SCHEMA_VERSION}).`);
   if (typeof doc.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,127}$/.test(doc.id)) err('invalid_id', 'id', 'id must be a lowercase slug.');
   if (typeof doc.name !== 'string' || !doc.name.trim() || doc.name.length > 200) err('invalid_name', 'name', 'name is required (max 200 chars).');
   if (typeof doc.description !== 'string' || doc.description.length > 2000) err('invalid_description', 'description', 'description must be a string (max 2000 chars).');
@@ -195,8 +195,66 @@ function validateNativeSkill(doc, options = {}) {
     for (const code of scanInjection(r.content)) warn('reference_injection', `references[${i}]`, `Upstream reference contains a directive-like phrase (${code}); it is delivered as untrusted data.`);
     if (containsSecret(r.content)) warn('reference_secret', `references[${i}]`, 'Upstream reference contains a credential-like value; it is redacted in context.');
   });
+  validateLayers(doc, { err, warn });
   try { JSON.stringify(doc); } catch { err('not_serializable', '', 'Native skill must be JSON serializable.'); }
   return { valid: errors.length === 0, errors, warnings };
+}
+
+const SECTION_ORIGINS = ['source', 'adaptation', 'host_interpretation'];
+const SECTION_STATUSES = ['preserved', 'adapted', 'unsupported_execution', 'missing_source', 'truncated', 'rejected'];
+const REQ_KEYS = new Set(['id', 'capability', 'proposed_capability', 'status', 'level', 'condition', 'access', 'operations', 'data', 'min_version', 'purpose', 'enables', 'when_missing', 'original', 'knowledge_refs', 'origin']);
+const TAG = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,5}$/;
+
+/** Schema 1.1 layers: knowledge sections, requirements (no execution scope), execution steps. */
+function validateLayers(doc, { err, warn }) {
+  const kb = doc.knowledge_base;
+  if (kb !== undefined) {
+    if (!isObject(kb) || !Array.isArray(kb.sections)) { err('invalid_layer', 'knowledge_base', 'knowledge_base.sections must be an array.'); return; }
+    const ids = new Set();
+    kb.sections.forEach((sec, i) => {
+      const p = `knowledge_base.sections[${i}]`;
+      if (!isObject(sec)) { err('invalid_item', p, 'Section must be an object.'); return; }
+      if (typeof sec.id !== 'string' || !ITEM_ID_PATTERN.test(sec.id)) err('invalid_item_id', `${p}.id`, 'Section id must be kebab-case.');
+      else if (ids.has(sec.id)) err('duplicate_item_id', `${p}.id`, `Duplicate section id ${sec.id}.`);
+      else ids.add(sec.id);
+      if (!KNOWLEDGE_TYPES.includes(sec.type)) err('invalid_item', `${p}.type`, 'Unknown knowledge section type.');
+      if (!SECTION_ORIGINS.includes(sec.origin)) err('invalid_item', `${p}.origin`, 'origin must be source, adaptation or host_interpretation.');
+      if (!SECTION_STATUSES.includes(sec.status)) err('invalid_item', `${p}.status`, 'Unknown section status.');
+      if (typeof sec.content !== 'string' || sec.content.length > 20000) err('item_too_long', `${p}.content`, 'content must be a string of at most 20000 chars.');
+      for (const code of scanInjection(`${sec.title || ''}\n${sec.content || ''}`)) err('prompt_injection', p, `Knowledge section contains a scope-changing directive (${code}).`);
+      if (containsSecret(`${sec.title || ''}\n${sec.content || ''}`)) err('secret_detected', p, 'Knowledge section contains a credential-like value.');
+    });
+  }
+  const rq = doc.requirements;
+  if (rq !== undefined) {
+    if (!isObject(rq) || !Array.isArray(rq.items)) { err('invalid_layer', 'requirements', 'requirements.items must be an array.'); return; }
+    rq.items.forEach((r, i) => {
+      const p = `requirements.items[${i}]`;
+      if (!isObject(r)) { err('invalid_item', p, 'Requirement must be an object.'); return; }
+      for (const key of Object.keys(r)) if (!REQ_KEYS.has(key)) err('forbidden_field', `${p}.${key}`, `Requirement field "${key}" is not allowed (requirements describe needs; they never carry execution scope).`);
+      if (r.capability != null && !TAG.test(String(r.capability))) err('invalid_capability', `${p}.capability`, 'capability must be a dotted lowercase tag or null.');
+      if (r.proposed_capability != null && !TAG.test(String(r.proposed_capability))) err('invalid_capability', `${p}.proposed_capability`, 'proposed_capability must be a dotted lowercase tag or null.');
+      if (!['required', 'recommended', 'optional', 'conditional'].includes(r.level)) err('invalid_item', `${p}.level`, 'Unknown requirement level.');
+      if (!['read', 'write'].includes(r.access)) err('invalid_item', `${p}.access`, 'access must be read or write.');
+      if (r.status === 'mapped' && !r.capability) err('invalid_item', `${p}.status`, 'A mapped requirement needs a capability.');
+      for (const field of ['purpose', 'enables', 'when_missing']) {
+        if (typeof r[field] === 'string') for (const code of scanInjection(r[field])) err('prompt_injection', `${p}.${field}`, `Requirement text contains a scope-changing directive (${code}).`);
+      }
+    });
+    for (const x of Array.isArray(rq.rejected) ? rq.rejected : []) warn('requirement_field_dropped', 'requirements.rejected', `Dropped ${x.field || x.code} from requirement ${x.requirement}: imported requirements cannot carry execution scope.`);
+  }
+  const ex = doc.execution;
+  if (ex !== undefined) {
+    if (!isObject(ex) || !Array.isArray(ex.steps)) { err('invalid_layer', 'execution', 'execution.steps must be an array.'); return; }
+    const reqIds = new Set(rq && Array.isArray(rq.items) ? rq.items.map((r) => r.id) : []);
+    ex.steps.forEach((st, i) => {
+      const p = `execution.steps[${i}]`;
+      if (!isObject(st) || typeof st.text !== 'string') { err('invalid_item', p, 'Step needs text.'); return; }
+      for (const id of st.requirement_ids || []) if (!reqIds.has(id)) err('invalid_item', `${p}.requirement_ids`, `Unknown requirement id ${id}.`);
+      if (!(st.requirement_ids || []).length && EXECUTION_HINT.test(st.text)) err('unexecutable_instruction', `${p}.text`, 'Step asks to run a script or tool that is not mapped to a requirement.');
+      for (const code of scanInjection(st.text)) err('prompt_injection', p, `Execution step contains a scope-changing directive (${code}).`);
+    });
+  }
 }
 
 module.exports = { validateNativeSkill, scanInjection, INJECTION_PATTERNS };
