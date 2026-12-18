@@ -14,6 +14,15 @@ const { cleanLine } = require('../../src/auth/adapters/opencode');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nac-auth-'));
 
+
+async function waitFor(pred, ms = 15000) {
+  const t0 = Date.now();
+  while (!pred()) {
+    if (Date.now() - t0 > ms) throw new Error('condition not met in time');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
 test('auth URL policy: https + provider allowlist only', () => {
   const hosts = ['opencode.ai', '.opencode.ai'];
   assert.equal(validateAuthUrl('https://opencode.ai/console/device?user_code=AB12', { allowedHosts: hosts }).ok, true);
@@ -61,12 +70,12 @@ test('hidden runner: no shell scripts, timeout and cancel kill the owned process
   const r = await slow.done;
   assert.equal(r.outcome, 'timeout');
   const ac = new AbortController();
-  const c = runHidden({ command: process.execPath, args: ['-e', 'console.log("hi");setInterval(()=>{},1000)'], env, signal: ac.signal, timeoutMs: 0 });
-  setTimeout(() => ac.abort(), 200);
+  // Abort once the child has spoken (slow CI runners need more than a fixed delay to start Node).
+  const c = runHidden({ command: process.execPath, args: ['-e', 'console.log("hi");setInterval(()=>{},1000)'], env, signal: ac.signal, timeoutMs: 0, onLine: () => ac.abort() });
   const rc = await c.done;
   assert.equal(rc.outcome, 'cancelled');
   assert.deepEqual(rc.lines, ['hi']);
-  assert.equal(ownedProcesses().length, 0);
+  await waitFor(() => ownedProcesses().length === 0);
 });
 
 test('errors: stable codes, legacy kinds, redacted info', () => {

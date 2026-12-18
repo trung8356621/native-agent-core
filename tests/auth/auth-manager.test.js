@@ -8,6 +8,15 @@ const os = require('node:os');
 const { createProviderAuth, mockAuthAdapter, ownedProcesses, AUTH_EVENTS } = require('../../src/auth');
 const { createAgent } = require('../..');
 
+
+async function waitFor(pred, ms = 15000) {
+  const t0 = Date.now();
+  while (!pred()) {
+    if (Date.now() - t0 > ms) throw new Error('condition not met in time');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
 function setup({ scenario = 'ok', installed = true, version, testedVersions, minVersion, opened = [], ...rest } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nac-authm-'));
   const adapter = mockAuthAdapter({ providerId: 'mock-provider', home: path.join(dir, 'home'), scenario, installed, version, testedVersions, minVersion, delayMs: 150 });
@@ -45,7 +54,7 @@ test('device-code login: events, validated URL opened by host, verified account 
   assert.equal(dc.userCode, 'MOCK-1234');
   assert.equal(dc.transient, true);
   assert.deepEqual(opened, ['https://example.test/device?user_code=MOCK-1234']);
-  assert.equal(ownedProcesses().length, 0);
+  await waitFor(() => ownedProcesses().length === 0);
   assert.equal((await auth.getAuthStatus('mock-provider')).status, 'authenticated');
 });
 
@@ -62,7 +71,7 @@ test('browser login without a method picks nothing when several exist', async ()
 test('cancel and timeout stop the owned process and report structured events', async () => {
   const { auth, events } = setup({ scenario: 'never' });
   const h = auth.beginLogin('mock-provider', { methodId: 'device' });
-  await new Promise((r) => setTimeout(r, 700));
+  await waitFor(() => events.some((e) => e.type === 'auth.device_code_required'));
   assert.equal(ownedProcesses().length, 1);
   assert.equal(auth.cancelLogin('mock-provider'), true);
   await assert.rejects(h.result, (e) => e.code === 'cancelled');
@@ -71,11 +80,12 @@ test('cancel and timeout stop the owned process and report structured events', a
   await assert.rejects(t.result, (e) => e.code === 'timeout');
   const failed = events.filter((e) => e.type === 'auth.failed').pop();
   assert.equal(failed.error.code, 'timeout');
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal(ownedProcesses().length, 0);
+  await waitFor(() => ownedProcesses().length === 0);
   // recovery after timeout: a new login is accepted
-  assert.ok(auth.beginLogin('mock-provider', { methodId: 'device', timeoutMs: 200 }).id);
-  await new Promise((r) => setTimeout(r, 600));
+  const again = auth.beginLogin('mock-provider', { methodId: 'device', timeoutMs: 200 });
+  assert.ok(again.id);
+  await assert.rejects(again.result, (e) => e.code === 'timeout');
+  await waitFor(() => ownedProcesses().length === 0);
 });
 
 test('unexpected interactive prompt fails safe; provider failure is reported', async () => {
@@ -83,8 +93,7 @@ test('unexpected interactive prompt fails safe; provider failure is reported', a
   await assert.rejects(a.auth.beginLogin('mock-provider', { methodId: 'device' }).result, (e) => e.code === 'unexpected_prompt');
   const b = setup({ scenario: 'fail' });
   await assert.rejects(b.auth.beginLogin('mock-provider', { methodId: 'device' }).result, (e) => e.code === 'auth_required');
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal(ownedProcesses().length, 0);
+  await waitFor(() => ownedProcesses().length === 0);
 });
 
 test('unsafe URL from provider output is never opened', async () => {
@@ -146,8 +155,9 @@ test('models and compatibility matrix never run inference', async () => {
 
 test('agent exposes the auth API and builtin adapters without starting processes', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nac-autha-'));
+  await waitFor(() => ownedProcesses().length === 0);
   const agent = createAgent({ appId: 'auth-test', workspace: dir, authAdapters: [mockAuthAdapter({ providerId: 'mock-provider', home: path.join(dir, 'h') })] });
-  assert.equal(ownedProcesses().length, 0);
+  assert.equal(ownedProcesses().length, 0, 'creating the agent starts no process');
   const ids = agent.auth.listProviderIds();
   for (const id of ['google-antigravity', 'opencode', 'openai-codex', 'anthropic-claude-code', 'mock-provider']) assert.ok(ids.includes(id), id);
   const seen = [];
