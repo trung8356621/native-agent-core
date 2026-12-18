@@ -159,6 +159,11 @@ test('outcomes: permission_denied, cancelled, timeout', async (t) => {
   assert.equal(r1.status, 'cancelled');
   assert.equal(r1.outcome.status, 'permission_denied');
   assert.equal(r1.outcome.permissionDenials, 1);
+  // agy reports the rejected call again as a failed tool result its own rules refused: still one denial.
+  const twice = await setup(t, { id: 'twice', onRequest: () => 'deny' }).createSession();
+  twice.provider.security.providerRejected = () => true;
+  const r1b = await twice.run({ prompt: 'CANARY_MCP tool=notes_read_item' });
+  assert.equal(r1b.outcome.permissionDenials, 1);
 
   const hang = await setup(t, { id: 'hang', profile: 'standard', flags: 'process.env.FAKE_HANG="1";' }).createSession();
   const r2 = await hang.run({ prompt: 'hello', onEvent: (e) => { if (e.type === 'message.delta') hang.cancel(); } });

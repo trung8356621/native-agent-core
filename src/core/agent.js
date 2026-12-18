@@ -542,13 +542,13 @@ class AgentSession extends EventEmitter {
       case 'tool.blocked':
         // 'user' blocks echo a decision already counted where it was made (engine or resolvePermission).
         budget.rejected(event.toolCallId);
-        if (ctl && event.by !== 'user') ctl.denied += 1;
+        if (event.by !== 'user') this.noteDenied(event.toolCallId);
         return true;
       case 'tool.completed': {
         const sec = this.provider.security;
         if (event.status === 'failed' && this.secured && sec && typeof sec.providerRejected === 'function' && sec.providerRejected(event)) {
           budget.rejected(event.toolCallId);
-          if (ctl) ctl.denied += 1;
+          this.noteDenied(event.toolCallId);
           return true;
         }
         const hit = budget.toolResult(event.toolCallId, event.status);
@@ -561,6 +561,14 @@ class AgentSession extends EventEmitter {
       default:
         return true;
     }
+  }
+
+  /** Counts one rejected permission request of the running turn, once per tool call. */
+  noteDenied(toolCallId) {
+    const ctl = this.turnCtl;
+    if (!ctl) return;
+    if (toolCallId) ctl.deniedIds.add(String(toolCallId));
+    else ctl.deniedAnon += 1;
   }
 
   /** Resolves true once the provider process has exited, or false after `ms`. */
@@ -646,7 +654,7 @@ class AgentSession extends EventEmitter {
     if (guard && event.toolCallId) guard.monitor.onPermission({ toolCallId: event.toolCallId, decision: allow ? 'allow' : 'reject' });
     if (!allow) {
       this.budget.rejected(event.toolCallId);
-      if (this.turnCtl) this.turnCtl.denied += 1;
+      this.noteDenied(event.toolCallId);
     }
     try { this.conn.resolvePermission(event.requestKey, allow); } catch { /* provider gone */ }
   }
@@ -656,7 +664,7 @@ class AgentSession extends EventEmitter {
     if (this.turnGuard || this.auditing || this.running) throw tagged('busy', 'Turn in progress.');
     if (this.secured && this.engine.userId !== this.sessionUser) throw tagged('permission_denied', 'Recreate this session after switching accounts.');
     const externalRunId = args.externalRunId === undefined || args.externalRunId === null ? this.externalRunId : normalizeRunId(args.externalRunId);
-    const ctl = { externalRunId, cancelReason: null, budgetHit: null, denied: 0, disconnected: this.providerExited, turnId: null };
+    const ctl = { externalRunId, cancelReason: null, budgetHit: null, deniedIds: new Set(), deniedAnon: 0, disconnected: this.providerExited, turnId: null };
     this.turnCtl = ctl;
     // Events of a run refused before it starts must not carry the previous turn's ids.
     this.turnId = null;
@@ -664,7 +672,7 @@ class AgentSession extends EventEmitter {
     let timer = null;
     const finish = (value) => {
       const o = classifyOutcome(value, {
-        externalRunId: ctl.externalRunId, turnId: ctl.turnId, denied: ctl.denied, cancelReason: ctl.cancelReason,
+        externalRunId: ctl.externalRunId, turnId: ctl.turnId, denied: ctl.deniedIds.size + ctl.deniedAnon, cancelReason: ctl.cancelReason,
         disconnected: ctl.disconnected || this.providerExited, budget: ctl.budgetHit ? { ...ctl.budgetHit } : null,
       });
       const event = this.agent.publish(this, 'turn.outcome', { outcome: o, budget: this.budget.active ? this.budget.status() : null });
@@ -880,7 +888,7 @@ class AgentSession extends EventEmitter {
     if (this.secured || this.closing || !this.conn) return false;
     if (!allow) {
       this.budget.rejected(this.approvalCalls.get(requestKey));
-      if (this.turnCtl) this.turnCtl.denied += 1;
+      this.noteDenied(this.approvalCalls.get(requestKey));
     }
     this.approvalCalls.delete(requestKey);
     return this.conn.resolvePermission(requestKey, allow);
