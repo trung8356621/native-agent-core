@@ -2,6 +2,18 @@
 
 ## 0.2.0 — Unreleased (release review pending)
 
+Provider authentication and consumer SDK, see [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md):
+
+- `createProviderAuth()` / `ProviderAuthManager` and the same methods on the agent: `detectProvider`, `getProviderVersion`, `getProviderHealth`, `getProviderStates`, `getAuthMethods`, `getAuthStatus`, `refreshAuthStatus`, `beginLogin`, `cancelLogin`, `logout`, `listModels`, `getUsageStatus`, `getCompatibilityMatrix`.
+- Adapters for Google Antigravity (ACP `authenticate`, `oauth-personal`), OpenCode (device flow, explicit credential ids), Codex (application profile, browser and device flows) and Claude Code (detection only, policy-blocked). Simulated `mockAuthAdapter()` for tests.
+- Hidden process runner: absolute executables, no shell, `windowsHide`, timeouts, cancellation, owned process trees, unknown-prompt guard (`unexpected_prompt`). No PTY dependency.
+- Four-dimension provider state, `auth.*` events, URL allowlists (`validateAuthUrl`), redaction (`redactAuthText`), masked accounts, confirmation for global logout and account switch.
+- `createProviderPreferences()` and `resolveProviderPreference()`: default provider and model, last successful provider, explicit fallback only.
+- `ERROR_CODES`, `NativeAgentError`, `errorInfo()`: machine-readable errors; legacy `kind` values preserved.
+- `parseStructuredOutput()`, `validateSchema()`.
+- Compatibility contract 1 with baseline `compat/baselines/v0.2.0.json`, `npm run compat`, three synthetic consumer fixtures and a strict TypeScript consumer in CI. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+- The package now ships `compat/`. The mock ACP agent accepts a scripted `MOCK_REPLY<<…>>MOCK_REPLY` block for deterministic structured-output tests.
+
 Skill ecosystem (knowledge / requirements / execution), see [docs/skill-ecosystem.md](docs/skill-ecosystem.md):
 
 - Native Skill schema 1.1 (porting template 1.2.0) adds optional `knowledge_base`, `requirements` and `execution` layers. Schema 1.0 documents stay valid and are migrated in memory; stored versions are never rewritten.

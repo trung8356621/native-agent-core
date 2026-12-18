@@ -52,6 +52,18 @@ Paths under `src/` are not a stable API. Prefer the package exports.
 | Interactive secured connection | `createSecuredConnection()`, `opencodeProviderSecurity()` | [examples/secured-connection](../examples/secured-connection/index.js) |
 | Permission rule stores | `createMemoryRuleStore()`, `createJsonFileRuleStore()` | [PERMISSIONS.md](PERMISSIONS.md) |
 | Skill Engine | `createSkillManager()` | [skill-engine.md](skill-engine.md) |
+| Provider authentication | `createProviderAuth()`, `agent.beginLogin()` and related agent methods, `auth` events | [AUTHENTICATION.md](AUTHENTICATION.md) |
+| Machine-readable errors | `ERROR_CODES`, `NativeAgentError`, `errorInfo()`; errors keep their legacy `kind` | [CONSUMER_INTEGRATION.md](CONSUMER_INTEGRATION.md#7-errors) |
+| Structured output | `parseStructuredOutput()`, `validateSchema()` | [CONSUMER_INTEGRATION.md](CONSUMER_INTEGRATION.md#6-structured-output) |
+| Provider preferences | `createProviderPreferences()`, `resolveProviderPreference()` | [AUTHENTICATION.md](AUTHENTICATION.md#provider-preferences-and-selection) |
+| Compatibility contract | `CONTRACT_VERSION`, `compatibility` | [COMPATIBILITY.md](COMPATIBILITY.md) |
+
+## Replacing terminal sign-in
+
+Applications that opened a terminal for provider sign-in (`runInteractiveAuth()`, still exported for
+compatibility) should move to `beginLogin()`: the flow runs hidden, emits events for the host UI and never
+shows a CLI menu. Keep `runInteractiveAuth()` only as a last resort for providers without a supported
+non-interactive flow.
 
 ## Moving an application from `standard` to `restricted`
 

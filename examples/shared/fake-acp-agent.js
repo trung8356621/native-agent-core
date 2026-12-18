@@ -90,7 +90,11 @@ async function onRequest(msg) {
     }
     const canary = await securityCanary(params.sessionId, session, text);
     if (canary) return reply(canary);
-    if (text.includes('PORT_REQUEST_JSON')) {
+    const scripted = /MOCK_REPLY<<([\s\S]*?)>>MOCK_REPLY/.exec(text);
+    if (scripted) {
+      // Deterministic scripted reply for consumer tests (structured output): streamed in small chunks, no model.
+      for (let i = 0; i < scripted[1].length; i += 64) update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: scripted[1].slice(i, i + 64) } });
+    } else if (text.includes('PORT_REQUEST_JSON')) {
       // Skill porting request: answer with the deterministic mock port (not a model).
       const { mockPortOutput } = require('../../src/skills/mock-agent');
       const out = JSON.stringify(mockPortOutput(text));

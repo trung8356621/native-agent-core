@@ -40,6 +40,14 @@ Security (0.2.0):
 - Tool-call monitoring by call id, workspace and provider-state checks, structured security events with secret redaction
 - `SecuredConnection` for long-lived application chats; machine-readable security descriptions (`osIsolation: false`)
 
+Provider authentication and consumer SDK (0.2.0):
+
+- Sign in to Antigravity, OpenCode and Codex from your own GUI: hidden CLI processes, no terminal, no numbered menus; the provider's website keeps passwords, consent and MFA
+- Four independent state dimensions per provider (installation, authentication, availability, security) and structured `auth.*` events
+- Validated sign-in URLs, transient device codes, masked accounts, explicit confirmation for global logout
+- Provider and model preferences with explicit, reported fallback only
+- Machine-readable errors (`ERROR_CODES`, `NativeAgentError`), schema-checked structured output, and a versioned compatibility contract checked in CI
+
 Skill Engine (0.2.0, optional):
 
 - Import from public GitHub repositories (pinned to a commit) or local folders, with hashes, license detection and strict limits
@@ -325,6 +333,8 @@ Details: [docs/skill-security.md](docs/skill-security.md).
 | `anthropic-claude-code` | Policy blocked | Not started | No | Unavailable | Discovery only |
 | `mock-acp` | Test and demo | Fake ACP | HTTP | Test double | Not a real model |
 
+Sign-in support per provider (browser, device code, logout scope, quota, model listing) is in the [authentication matrix](docs/PROVIDERS.md#authentication-matrix).
+
 Unknown capabilities stay `unknown`. This project is not affiliated with, endorsed by, or an official partner of OpenAI, Google, Anthropic, OpenCode or other vendors, nor of the authors of skills you import.
 
 ## Node.js, Electron, MCP and permissions
@@ -343,6 +353,7 @@ Unknown capabilities stay `unknown`. This project is not affiliated with, endors
 | `examples/skill-porting` | Port with `createAgent()`, preview, activate, context |
 | `examples/skill-updates` | Update detection, update port, customizations, rollback |
 | `examples/custom-capabilities` | Capability registry, mapping verification, custom storage |
+| `examples/provider-auth` | GUI-style sign-in with a simulated CLI: methods, device code, masked account, logout scopes |
 | `examples/skill-ecosystem` | Taxonomy, tools, readiness per user and site, rematching without re-porting, demand, knowledge context |
 
 ## Current limitations
@@ -354,6 +365,8 @@ Unknown capabilities stay `unknown`. This project is not affiliated with, endors
 - GitHub is the only remote source; trees larger than one GitHub listing need a narrower path.
 - One process per store: the filesystem store is atomic per record but has no cross-process lock.
 - Claude Code remains policy-blocked; stdio MCP is off by default.
+- Sign-in completion with a real account has not been exercised for any provider in automated tests (they use a simulated CLI). Antigravity, OpenCode and Codex flows were verified up to the provider's sign-in page or device code; existing sign-ins, model listing and quota were verified against real CLIs.
+- Some human-readable messages from the provider layer are in Vietnamese; handle errors by `code`, not by message text.
 - Secured profiles are cooperative enforcement, not an OS sandbox, and there is no network isolation. A provider that runs a tool without asking is detected after the fact where possible, not prevented.
 - Only OpenCode 2.5.1 and Antigravity CLI 1.5.32 and 1.6.0 are verified for `skill-porting` and `restricted`. Other versions fail verification until tested; other providers are unavailable in secured profiles.
 - Secured OpenCode jobs run without the user's OpenCode login: only free models that need no login. Free models may retain prompts; do not send confidential data.
@@ -361,7 +374,8 @@ Unknown capabilities stay `unknown`. This project is not affiliated with, endors
 
 ## Documentation
 
-- [Security model](docs/SECURITY_MODEL.md) · [Permissions](docs/PERMISSIONS.md) · [Migrating to 0.2.0](docs/MIGRATION_0.2.md)
+- [Consumer SDK guide](docs/CONSUMER_INTEGRATION.md) · [Authentication](docs/AUTHENTICATION.md) · [Compatibility policy](docs/COMPATIBILITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Security model](docs/SECURITY_MODEL.md) · [Permissions](docs/PERMISSIONS.md) · [Migrating to 0.2.0](docs/MIGRATION_0.2.md) · [Electron integration](docs/ELECTRON_INTEGRATION.md)
 - [Skill Engine](docs/skill-engine.md) · [Skill ecosystem: knowledge, capabilities, readiness](docs/skill-ecosystem.md) · [Native Skill schema](docs/skill-schema.md) · [Skill security](docs/skill-security.md) · [Versioning and updates](docs/skill-versioning.md) · [Adopting 0.2.0](docs/skill-migration.md) · [Migrating from the removed Responses API provider](docs/MIGRATION_RESPONSES_PROVIDER.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Public API](docs/PUBLIC_API.md) · [Providers](docs/PROVIDERS.md) · [Session lifecycle](docs/SESSION_LIFECYCLE.md)
 - [MCP](docs/MCP_INTEGRATION.md) · [Legacy permission policy](docs/PERMISSION_POLICY.md) · [Storage and credentials](docs/STORAGE_AND_CREDENTIALS.md)

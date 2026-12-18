@@ -156,6 +156,22 @@ Rejections use `reject_once`. If a request offers no `reject_once` option, the p
 | Mock ACP | Test double | Generic mapping, always verifies. For tests and examples only. |
 | Custom providers | Unavailable unless they supply a `security` descriptor | See `ProviderSecurity` in `src/index.d.ts`. |
 
+## Provider sign-in
+
+Sign-in is separate from execution security. Signing in never changes a provider's security dimension, never
+grants a tool permission and never selects a profile.
+
+- Hidden processes only: absolute executables, no shell, `windowsHide: true`, stdin closed, timeouts, owned
+  process trees. Unknown CLI questions stop the flow (`unexpected_prompt`); Core never answers menus.
+- Sign-in URLs are validated against per-provider host allowlists before the host may open them; device codes
+  and URLs are transient and never persisted by Core.
+- Passwords, OTP, MFA, refresh tokens, cookies and provider databases are never read, requested or copied.
+- Global logout and account switching require explicit confirmation (`confirmation_required`).
+- Secured OpenCode jobs stay anonymous: OpenCode stores credentials and session history in one database, and
+  a secured job must not inherit history or saved approvals, so the sign-in is not shared with it.
+
+See [AUTHENTICATION.md](AUTHENTICATION.md#security-rules).
+
 ## What the library does not protect against
 
 - A provider that executes a tool without asking and leaves no trace the monitor can see.
