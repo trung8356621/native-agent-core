@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { normalizeRequest, OPERATIONS } = require('../security/operations');
+const { createMcpToolRegistry, sessionToolCheck } = require('../security/mcp-tools');
 const { ToolMonitor, executedWithoutApproval } = require('../security/tool-monitor');
 const { describeSecurityProfile } = require('../security/profiles');
 const { securityEvent } = require('../security/events');
@@ -208,12 +209,15 @@ class SecuredConnection extends EventEmitter {
     if (!sessionId) return;
     let real = cwd;
     try { real = fs.realpathSync.native(cwd); } catch { /* keep as given */ }
-    this.sessions.set(sessionId, { cwd: real, mcpServers, user: this.engine.userId, monitor: this.newMonitor(sessionId) });
+    this.sessions.set(sessionId, { cwd: real, mcpServers, user: this.engine.userId, monitor: this.newMonitor(sessionId, mcpServers) });
   }
 
-  newMonitor(sessionId) {
+  /** Inventory = the provider's tools + the host MCP tools declared for this session (appTools, its servers only). */
+  newMonitor(sessionId, mcpServers = null) {
+    const state = this.sessions.get(sessionId);
+    const servers = Array.isArray(mcpServers) ? mcpServers : (state ? state.mcpServers : []);
     return new ToolMonitor({
-      isKnownTool: this.security.isKnownTool || null,
+      isKnownTool: sessionToolCheck(this.security.isKnownTool || null, createMcpToolRegistry({ servers, appTools: this.appTools }), { isDenied: this.security.isDeniedTool, nativeTools: this.security.knownTools }),
       onViolation: (v) => this.onViolation(sessionId, v),
     });
   }
@@ -306,6 +310,7 @@ class SecuredConnection extends EventEmitter {
         mapper: this.security.mapper,
         mcpServers: [...new Set([...(state ? state.mcpServers : []), ...this.mcpServerNames()])],
         appTools: this.appTools,
+        nativeTools: this.security.knownTools || null,
       });
       const result = await this.engine.evaluate(request, {
         sessionId,

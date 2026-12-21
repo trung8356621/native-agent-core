@@ -383,6 +383,7 @@ function antigravityProviderSecurity({ resolveBinary, sourceEnv = process.env, n
     testedVersions: TESTED_VERSIONS,
     mapper: antigravityMapper,
     isKnownTool,
+    knownTools: KNOWN_TOOLS,
     restriction,
     providerRejected,
     limitations: ANTIGRAVITY_SECURITY_LIMITATIONS,

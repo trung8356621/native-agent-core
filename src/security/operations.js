@@ -101,6 +101,7 @@ function inputPaths(raw) {
  * @param {object} [ctx.mapper] provider mapper ({ map(toolCall) })
  * @param {string[]} [ctx.mcpServers] server names registered on the session
  * @param {Record<string,string>} [ctx.appTools] tool name → application capability id
+ * @param {readonly string[]} [ctx.nativeTools] the provider's own tool names (a name also spelled like a registered MCP tool is refused)
  * @param {string} [ctx.platform]
  * @param {(p: string) => string} [ctx.realpath] for tests
  * @param {(p: string) => boolean} [ctx.exists] for tests
@@ -125,6 +126,14 @@ function normalizeRequest(params, ctx = {}) {
 
   const appTool = (key) => (key && ctx.appTools && Object.prototype.hasOwnProperty.call(ctx.appTools, key) ? ctx.appTools[key] : null);
   const mcp = mapped.mcp && (!(ctx.mcpServers || []).length || ctx.mcpServers.includes(mapped.mcp.server)) ? mapped.mcp : matchMcp(name, ctx.mcpServers || []);
+  // A provider built-in whose name is also a spelling of a registered MCP tool (server `apply` + tool `patch`
+  // = OpenCode `apply_patch`): which one runs is unknown. Neither mapping is used (fail closed, denied).
+  const builtin = mapped.native || (Array.isArray(ctx.nativeTools) && ctx.nativeTools.includes(name));
+  if (builtin && mcp && !mapped.mcp) {
+    request.operation = OPERATIONS.UNKNOWN;
+    request.problems.push(`tool name ${name} is both a provider tool and an MCP tool of a registered server`);
+    return request;
+  }
   // A bare alias cannot establish which server owns a tool in a multi-server session.
   const multiple = new Set(ctx.mcpServers || []).size > 1;
   const appCap = mcp
@@ -204,7 +213,7 @@ function normalizeRequest(params, ctx = {}) {
 function safeMap(mapper, toolCall, ctx) {
   try {
     const out = mapper.map(toolCall, ctx) || {};
-    const mapped = { operation: ALL_OPERATIONS.includes(out.operation) ? out.operation : OPERATIONS.UNKNOWN, toolName: out.toolName || null, cwdDefault: out.cwdDefault === true };
+    const mapped = { operation: ALL_OPERATIONS.includes(out.operation) ? out.operation : OPERATIONS.UNKNOWN, toolName: out.toolName || null, cwdDefault: out.cwdDefault === true, native: out.native === true };
     if (Array.isArray(out.paths)) mapped.paths = out.paths.filter((p) => typeof p === 'string' && p);
     if (out.mcp && typeof out.mcp.server === 'string' && out.mcp.server && typeof out.mcp.tool === 'string' && out.mcp.tool) mapped.mcp = { server: out.mcp.server, tool: out.mcp.tool };
     return mapped;
@@ -217,12 +226,15 @@ function matchMcp(name, servers) {
   if (!name) return null;
   let m = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(name);
   if (m && (!servers.length || servers.includes(m[1]))) return { server: m[1], tool: m[2] };
+  // Two registered servers can claim one spelling (servers `a` and `a_b`: `a_b_c`). The owner is then unknown:
+  // no server is chosen (fail closed; the request stays an unmapped operation, denied by default).
+  const hits = new Map();
   for (const server of servers) {
     for (const prefix of [`mcp_${server}_`, `${server}_`, `${server}.`]) {
-      if (name.startsWith(prefix) && name.length > prefix.length) return { server, tool: name.slice(prefix.length) };
+      if (name.startsWith(prefix) && name.length > prefix.length) hits.set(`${server}/${name.slice(prefix.length)}`, { server, tool: name.slice(prefix.length) });
     }
   }
-  return null;
+  return hits.size === 1 ? [...hits.values()][0] : null;
 }
 
 module.exports = { OPERATIONS, ALL_OPERATIONS, PATH_OPERATIONS, ACP_KIND_MAP, genericMapper, normalizeRequest, toolName };

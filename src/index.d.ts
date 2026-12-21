@@ -315,6 +315,10 @@ export interface ProviderSecurity {
   /** Provider tool → operation. `paths` and `mcp` let a mapper name targets from provider-specific arguments. */
   mapper: { id?: string; map(toolCall: unknown, ctx?: unknown): { operation: Operation; toolName: string | null; cwdDefault?: boolean; paths?: string[]; mcp?: { server: string; tool: string } } };
   isKnownTool(name: string | null): boolean;
+  /** The provider's own tool names. A name that is also a spelling of a declared host MCP tool is refused (fail closed). */
+  knownTools?: readonly string[];
+  /** Tool names the provider always denies; never recognized as host MCP tools. */
+  isDeniedTool?(name: string | null): boolean;
   restriction(request: PermissionRequest): string | null;
   /** Recognizes a tool the provider refused by its own rules without a permission request. */
   providerRejected?(event: { status: string; failure?: string | null; name?: string | null }): boolean;

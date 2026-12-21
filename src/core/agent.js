@@ -15,6 +15,7 @@ const { createPermissionEngine, PermissionEngine } = require('../security/engine
 const { getProfile, describeSecurityProfile } = require('../security/profiles');
 const { normalizeRequest, OPERATIONS } = require('../security/operations');
 const { ToolMonitor, executedWithoutApproval } = require('../security/tool-monitor');
+const { createMcpToolRegistry, sessionToolCheck } = require('../security/mcp-tools');
 const { snapshotTree, diffSnapshots } = require('../security/snapshot');
 const { securityEvent } = require('../security/events');
 const { createProviderAuth } = require('../auth/manager');
@@ -636,6 +637,7 @@ class AgentSession extends EventEmitter {
         mapper: this.provider.security.mapper,
         mcpServers: this.serverNames,
         appTools: this.agent.appTools || null,
+        nativeTools: this.provider.security.knownTools || null,
       });
       result = await this.engine.evaluate(request, {
         sessionId: this.id,
@@ -730,8 +732,11 @@ class AgentSession extends EventEmitter {
       violations: [],
       monitor: null,
     };
+    // Host MCP tools declared for THIS session (appTools `server/tool`, server registered on the session) are
+    // part of the inventory under the provider's spelling; recognition is not permission.
+    const sec = this.provider.security;
     guard.monitor = new ToolMonitor({
-      isKnownTool: this.provider.security.isKnownTool,
+      isKnownTool: sessionToolCheck(sec.isKnownTool, createMcpToolRegistry({ servers: this.serverNames || [], appTools: this.agent.appTools || null }), { isDenied: sec.isDeniedTool, nativeTools: sec.knownTools }),
       onViolation: (v) => {
         if (v.type === 'tool.unexpected' && v.permission !== 'none' && !v.statuses.includes('completed')) return;
         guard.violations.push(v);

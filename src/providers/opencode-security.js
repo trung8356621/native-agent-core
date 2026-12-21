@@ -93,7 +93,7 @@ const opencodeMapper = Object.freeze({
   id: 'opencode',
   map(toolCall) {
     const name = toolCall && typeof toolCall.name === 'string' ? toolCall.name : null;
-    if (name && TOOL_OPERATIONS[name]) return { ...TOOL_OPERATIONS[name], toolName: name };
+    if (name && TOOL_OPERATIONS[name]) return { ...TOOL_OPERATIONS[name], toolName: name, native: true };
     if (name) return { operation: OPERATIONS.UNKNOWN, toolName: name };
     return genericMapper.map(toolCall);
   },
@@ -375,6 +375,8 @@ function opencodeProviderSecurity({ resolveBinary, sourceEnv = process.env } = {
     testedVersions: TESTED_VERSIONS,
     mapper: opencodeMapper,
     isKnownTool,
+    isDeniedTool,
+    knownTools: KNOWN_TOOLS,
     restriction,
     limitations: OPENCODE_SECURITY_LIMITATIONS,
     async prepareJob({ profile, workspace = null, baseDir = null, appId = 'app' } = {}) {
