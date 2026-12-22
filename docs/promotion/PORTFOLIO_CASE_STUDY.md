@@ -21,7 +21,7 @@ Product prompts, SEO MCP tools, SQLite, and Electron IPC stay in the consumer.
 
 ## Implementation
 
-The library exposes session create, stream, cancel, resume, and close. Built-in adapters cover OpenCode ACP, Codex ACP, Antigravity ACP, and an experimental Responses API provider. A mock ACP agent supports tests and demos without a network call.
+The library exposes session create, stream, cancel, resume, and close. Built-in adapters cover OpenCode ACP, Codex ACP and Antigravity ACP. Direct LLM API integrations are left to the host application. A mock ACP agent supports tests and demos without a network call.
 
 Desktop keeps thin adapters so existing tests and IPC contracts continue to load the extracted modules.
 

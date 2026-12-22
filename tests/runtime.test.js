@@ -76,13 +76,11 @@ test('provider unavailable and missing credential', async () => {
 test('builtin registry keeps claude policy blocked and does not invent providers', async () => {
   const providers = buildBuiltinProviders({ runtimeDir: tmp('nac-rt-'), settings: () => ({}) });
   const ids = providers.map((p) => p.id);
-  assert.deepEqual(ids, ['fosta', 'google-antigravity', 'anthropic-claude-code', 'openai-codex', 'opencode']);
+  assert.deepEqual(ids, ['google-antigravity', 'anthropic-claude-code', 'openai-codex', 'opencode']);
+  assert.ok(providers.every((p) => p.kind !== 'api'), 'no direct LLM API provider is built in');
   const claude = providers.find((p) => p.id === 'anthropic-claude-code');
   const availability = await claude.availability();
   assert.equal(availability.status, 'policy_blocked');
-  const fosta = providers.find((p) => p.id === 'fosta');
-  assert.equal((await fosta.availability()).status, 'auth_required');
-  assert.equal(fosta.capabilities.mcp, false);
 });
 
 test('session create, stream, resume, close and unsupported model', async () => {
@@ -192,8 +190,8 @@ test('explicit permission request can be answered', async () => {
 test('storage and workspace isolation, secret redaction, no paid fallback', async () => {
   const a = createMemoryStorage('alpha');
   const b = createMemoryStorage('beta');
-  a.credentials.set('fosta', 'alpha-secret');
-  assert.equal(b.credentials.get('fosta'), null);
+  a.credentials.set('example-provider', 'alpha-secret');
+  assert.equal(b.credentials.get('example-provider'), null);
   assert.throws(() => createMemoryStorage('NO'), (err) => err.kind === 'unsupported');
   const dirA = tmp('ws-a-');
   const dirB = tmp('ws-b-');

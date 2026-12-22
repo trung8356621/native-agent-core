@@ -6,7 +6,10 @@ on:
 
 jobs:
   library:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,3 +26,40 @@ jobs:
       - run: node examples/custom-mcp/index.js
       - run: node examples/permission/index.js
       - run: node examples/electron-host/index.js
+      - run: node examples/skill-import/index.js
+      - run: node examples/skill-porting/index.js
+      - run: node examples/skill-updates/index.js
+      - run: node examples/custom-capabilities/index.js
+      - run: node examples/provider-auth/index.js
+
+  # Public API and runtime compatibility, checked against the packed tarball as consumers install it.
+  # Baselines live in compat/baselines and are only changed by a reviewed commit (see docs/COMPATIBILITY.md).
+  compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: node scripts/compat-check.js
+      - name: Install the packed library into a clean consumer
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/consumer" && cd "$RUNNER_TEMP/consumer"
+          npm init -y >/dev/null
+          npm install "$RUNNER_TEMP"/trung8356621-native-agent-core-*.tgz typescript@5
+      - name: API compatibility of the installed package
+        run: node scripts/compat-check.js --package "$RUNNER_TEMP/consumer/node_modules/@trung8356621/native-agent-core"
+      - name: Runtime compatibility fixtures (generic, SEO-style, RPA-style)
+        env:
+          NAC_PACKAGE: ${{ runner.temp }}/consumer/node_modules/@trung8356621/native-agent-core
+        run: |
+          node tests/compat/consumers/generic-node.js
+          node tests/compat/consumers/seo-style.js
+          node tests/compat/consumers/rpa-style.js
+      - name: TypeScript consumer compiles against the declarations
+        run: |
+          cp tests/compat/ts-consumer/index.ts "$RUNNER_TEMP/consumer/"
+          cd "$RUNNER_TEMP/consumer" && npx tsc --strict --noEmit --module commonjs --target es2022 --moduleResolution node --skipLibCheck index.ts

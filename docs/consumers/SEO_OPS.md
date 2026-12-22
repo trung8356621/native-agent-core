@@ -10,6 +10,6 @@ Desktop keeps:
 - SQLite, settings, and Electron IPC
 - The existing Antigravity profile directory
 
-Desktop uses Native Agent Core for the ACP client, ACP proxy, process discovery, provider status, model config, quota helpers, Responses API adapter, and embedded inputs.
+Desktop uses Native Agent Core for the ACP client, ACP proxy, process discovery, provider status, model config, quota helpers, and embedded inputs. Direct LLM API providers stay in Desktop's own provider infrastructure.
 
 The corresponding Desktop files are thin adapters. Desktop pins the library by Git tag or commit.

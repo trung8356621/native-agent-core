@@ -3,7 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('../acp/acp-proxy');
-const { OpenAiResponsesConnection } = require('../api/openai-responses-connection');
+const opencodeSecurity = require('./opencode-security');
+const { antigravityProviderSecurity } = require('./antigravity-security');
+const { createMockJob, MOCK_SECURITY_LIMITATIONS } = require('./mock-security');
+const { genericMapper } = require('../security/operations');
 const {
   resolveAgyBinary, readVersion, agyAcpArgs,
   resolveCodexBinary, resolveCodexAcpEntry, resolveBundledCodexNative,
@@ -120,8 +123,6 @@ function unknownCapability() {
  */
 function buildBuiltinProviders({
   settings = () => ({}),
-  secret = () => null,
-  fetchImpl = globalThis.fetch,
   runtimeDir,
   clientInfo = CLIENT_INFO,
   permissionPlugin = null,
@@ -144,20 +145,6 @@ function buildBuiltinProviders({
   });
 
   providers.push({
-    id: 'fosta', kind: 'api', label: 'Fosta (Experimental · Third-party)',
-    billing: 'OpenAI-compatible third-party API. Prompt and task data are sent to the Fosta server; local low-sensitivity testing only.',
-    taskInputs: 'embedded',
-    thirdPartyWarning: 'Không dùng cho production, deployment, SSH/VPS, credential, dữ liệu khách hàng hoặc bí mật kinh doanh.',
-    capabilities: { ...unknownCapability(), streaming: false, cancellation: true, sessionResume: false, toolCalls: false, mcp: false, mcpTransports: [], files: true, images: false },
-    async detect() { return { available: !!secret('fosta'), version: 'Responses API' }; },
-    async availability() { return secret('fosta') ? { status: STATUS.AVAILABLE, version: 'Responses API' } : { status: STATUS.AUTH_REQUIRED, reason: 'Chưa cấu hình API Key Fosta.' }; },
-    connect() {
-      const s = settings() || {};
-      return new OpenAiResponsesConnection({ baseUrl: s.fostaBaseUrl, apiKey: secret('fosta'), model: s.fostaModel, fetchImpl });
-    },
-  });
-
-  providers.push({
     id: 'google-antigravity',
     kind: 'acp',
     label: 'Google Antigravity (agy acp)',
@@ -173,10 +160,15 @@ function buildBuiltinProviders({
       const d = await this.detect();
       if (!d.available) return { status: STATUS.NOT_INSTALLED, reason: 'Chưa cài Antigravity CLI (agy).' };
       const gate = applyRiskAcceptance(securityGate(AGY_SECURITY, platform, release), ((settings() || {}).riskAcceptance || {})['google-antigravity']);
-      if (gate) return { ...gate, version: d.version };
-      return { status: STATUS.INSTALLED, version: d.version };
+      if (gate) return { ...gate, version: d.version, installed: true };
+      return { status: STATUS.INSTALLED, version: d.version, installed: true };
     },
-    connect(detected, policy) {
+    /**
+     * Standard profile: the app's dedicated agy folder (0.1.x behavior, gated on Windows 10).
+     * Secured profiles pass a private job (see antigravity-security.js) and get a dedicated process.
+     */
+    connect(detected, policy, { job = null } = {}) {
+      if (job) return proxy(policy, job.runtime, { permissionPlugin: null });
       const s = settings() || {};
       const environment = prepareAgyEnvironment(runtimeDir, { appDataDir });
       const cwd = path.join(runtimeDir, 'agy-home');
@@ -188,6 +180,11 @@ function buildBuiltinProviders({
         env: filteredEnv(),
       });
     },
+    /** Provider security (Layer A) for the skill-porting and restricted profiles. */
+    security: antigravityProviderSecurity({
+      resolveBinary: () => resolveAgyBinary((settings() || {}).agyPath),
+      sourceEnv: env,
+    }),
   });
 
   providers.push(planned('anthropic-claude-code', 'Claude Code (planned)', ['claude'],
@@ -276,11 +273,21 @@ function buildBuiltinProviders({
       if (gate) return { ...gate, version: d.version, installed: true };
       return { status: STATUS.INSTALLED, version: d.version, installed: true };
     },
-    connect(detected, policy) {
+    /**
+     * Standard profile: shared `opencode acp` process with the user's OpenCode setup (0.1.x behavior).
+     * Secured profiles pass a private job (see opencode-security.js) and get a dedicated process.
+     */
+    connect(detected, policy, { job = null } = {}) {
+      if (job) return proxy(policy, job.runtime, { permissionPlugin: null });
       const cwd = path.join(runtimeDir, 'opencode-home');
       fs.mkdirSync(cwd, { recursive: true });
       return proxy(policy, { command: detected.binary, args: opencodeAcpArgs(), cwd, env: openCodeEnvironment(env) });
     },
+    /** Provider security (Layer A) for the skill-porting and restricted profiles. */
+    security: opencodeSecurity.opencodeProviderSecurity({
+      resolveBinary: () => resolveOpencodeBinary((settings() || {}).opencodePath, { env, platform }),
+      sourceEnv: env,
+    }),
   });
 
   if (includeMock && mockAgentPath) {
@@ -292,7 +299,24 @@ function buildBuiltinProviders({
       capabilities: { ...unknownCapability(), streaming: true, cancellation: true, sessionResume: true, toolCalls: true, mcp: true, mcpTransports: ['http'], files: false, images: false },
       async detect() { return { available: true, binary: process.execPath, version: 'mock' }; },
       async availability() { return { status: STATUS.AVAILABLE, version: 'mock' }; },
-      connect(_detected, policy) {
+      /** Test double of provider security: private job dirs, generic ACP-kind mapping, always verified. */
+      security: {
+        providerId: 'mock-acp',
+        enforcement: 'cooperative-provider-permission',
+        profiles: ['skill-porting', 'restricted'],
+        testedVersions: ['mock'],
+        mapper: genericMapper,
+        isKnownTool: (name) => !/^(execute|automation|unexpected)/.test(String(name)),
+        restriction: () => null,
+        providerRejected: (e) => Boolean(e && e.status === 'failed' && /Matches user-configured deny rule/.test(e.failure || '')),
+        limitations: MOCK_SECURITY_LIMITATIONS,
+        async prepareJob({ profile, workspace = null, baseDir = null, appId = 'app' } = {}) {
+          return createMockJob({ profile, workspace, baseDir, appId, mockAgentPath, env: { ...filteredEnv(), ELECTRON_RUN_AS_NODE: '1' } });
+        },
+        sweep() { return []; },
+      },
+      connect(_detected, policy, { job = null } = {}) {
+        if (job) return proxy(policy, job.runtime, { permissionPlugin: null });
         return proxy(policy, {
           command: process.execPath,
           args: [mockAgentPath],

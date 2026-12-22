@@ -1,0 +1,805 @@
+{
+  "contract": "1",
+  "exports": {
+    "AcpConnection": {
+      "kind": "class"
+    },
+    "AcpProxyConnection": {
+      "kind": "class"
+    },
+    "antigravityProviderSecurity": {
+      "kind": "function"
+    },
+    "applyRiskAcceptance": {
+      "kind": "function"
+    },
+    "auth": {
+      "kind": "object",
+      "members": {
+        "ACTIONS": "object",
+        "antigravityAuthAdapter": "function",
+        "AUTH_EVENTS": "array",
+        "AUTH_SCOPE": "object",
+        "AUTHENTICATION": "object",
+        "AVAILABILITY": "object",
+        "buildBuiltinAuthAdapters": "function",
+        "claudeCodeAuthAdapter": "function",
+        "codeOf": "function",
+        "codexAuthAdapter": "function",
+        "createError": "function",
+        "createProviderAuth": "function",
+        "createProviderPreferences": "function",
+        "displayUrl": "function",
+        "ERROR_CODES": "object",
+        "errorInfo": "function",
+        "EXECUTION_MODES": "object",
+        "executionModes": "function",
+        "hostAllowed": "function",
+        "INSTALLATION": "object",
+        "LEGACY_KINDS": "object",
+        "LOGOUT_SCOPE": "object",
+        "looksLikePrompt": "function",
+        "maskAccount": "function",
+        "MAX_URL_LENGTH": "number",
+        "mockAuthAdapter": "function",
+        "NativeAgentError": "class",
+        "opencodeAuthAdapter": "function",
+        "ownedProcesses": "function",
+        "parseAgyUsage": "function",
+        "ProviderAuthManager": "class",
+        "redactAuthText": "function",
+        "resolveProviderPreference": "function",
+        "runHidden": "function",
+        "SECURITY": "object",
+        "SUPPORT": "object",
+        "validateAuthUrl": "function"
+      }
+    },
+    "AUTH_EVENTS": {
+      "kind": "array"
+    },
+    "AUTH_SCOPE": {
+      "kind": "object"
+    },
+    "AUTHENTICATION": {
+      "kind": "object"
+    },
+    "AVAILABILITY": {
+      "kind": "object"
+    },
+    "BLOCKED_ENV": {
+      "kind": "array"
+    },
+    "buildBuiltinAuthAdapters": {
+      "kind": "function"
+    },
+    "buildBuiltinProviders": {
+      "kind": "function"
+    },
+    "classify": {
+      "kind": "function"
+    },
+    "CLIENT_INFO": {
+      "kind": "object",
+      "members": {
+        "name": "string",
+        "title": "string",
+        "version": "string"
+      }
+    },
+    "collectEmbeddedInputs": {
+      "kind": "function"
+    },
+    "compatibility": {
+      "kind": "object",
+      "members": {
+        "compareSnapshots": "function",
+        "CONTRACT_CLASSES": "array",
+        "CONTRACT_CONSTANTS": "array",
+        "CONTRACT_VERSION": "string",
+        "LEGACY_DEEP_PATHS": "array",
+        "snapshotPublicApi": "function"
+      }
+    },
+    "CONTRACT_VERSION": {
+      "kind": "string"
+    },
+    "createAgent": {
+      "kind": "function"
+    },
+    "createCapabilityRegistry": {
+      "kind": "function"
+    },
+    "createCapabilityTaxonomy": {
+      "kind": "function"
+    },
+    "createConsoleLogger": {
+      "kind": "function"
+    },
+    "createFileSystemSkillStore": {
+      "kind": "function"
+    },
+    "createInMemorySkillStore": {
+      "kind": "function"
+    },
+    "createJsonFileRuleStore": {
+      "kind": "function"
+    },
+    "createMemoryRuleStore": {
+      "kind": "function"
+    },
+    "createMemoryStorage": {
+      "kind": "function"
+    },
+    "createMockPortingAgent": {
+      "kind": "function"
+    },
+    "createPermissionEngine": {
+      "kind": "function"
+    },
+    "createProviderAuth": {
+      "kind": "function"
+    },
+    "createProviderPreferences": {
+      "kind": "function"
+    },
+    "createSafeStorageCredentialStore": {
+      "kind": "function"
+    },
+    "createSecuredConnection": {
+      "kind": "function"
+    },
+    "createSkillEcosystem": {
+      "kind": "function"
+    },
+    "createSkillManager": {
+      "kind": "function"
+    },
+    "createToolRegistry": {
+      "kind": "function"
+    },
+    "describeSecurityProfile": {
+      "kind": "function"
+    },
+    "EMBEDDED_NOTE": {
+      "kind": "string"
+    },
+    "ERROR_CODES": {
+      "kind": "object"
+    },
+    "errorInfo": {
+      "kind": "function"
+    },
+    "EVENT_TYPES": {
+      "kind": "array"
+    },
+    "filteredEnv": {
+      "kind": "function"
+    },
+    "INSTALLATION": {
+      "kind": "object"
+    },
+    "isUsable": {
+      "kind": "function"
+    },
+    "LOGOUT_SCOPE": {
+      "kind": "object"
+    },
+    "McpRegistry": {
+      "kind": "class"
+    },
+    "mockAuthAdapter": {
+      "kind": "function"
+    },
+    "NativeAgent": {
+      "kind": "class"
+    },
+    "NativeAgentError": {
+      "kind": "class"
+    },
+    "opencodeProviderSecurity": {
+      "kind": "function"
+    },
+    "OPERATIONS": {
+      "kind": "object"
+    },
+    "parseStructuredOutput": {
+      "kind": "function"
+    },
+    "permission": {
+      "kind": "object",
+      "members": {
+        "decidePermission": "function",
+        "matchAllowedTool": "function",
+        "NON_READ_KINDS": "array",
+        "normalizePolicy": "function",
+        "pickOption": "function",
+        "POLICY_MODES": "array",
+        "serializePolicy": "function",
+        "spellings": "function"
+      }
+    },
+    "platformClass": {
+      "kind": "function"
+    },
+    "prepareAgyEnvironment": {
+      "kind": "function"
+    },
+    "processManager": {
+      "kind": "object",
+      "members": {
+        "agyAcpArgs": "function",
+        "findPackageFile": "function",
+        "moduleSearchRoots": "function",
+        "opencodeAcpArgs": "function",
+        "readVersion": "function",
+        "resolveAgyBinary": "function",
+        "resolveBundledCodexNative": "function",
+        "resolveCodexAcpEntry": "function",
+        "resolveCodexBinary": "function",
+        "resolveOpencodeBinary": "function",
+        "resolveOpencodeNativeFromShim": "function",
+        "spawnRuntime": "function"
+      }
+    },
+    "PROFILES": {
+      "kind": "object",
+      "members": {
+        "restricted": "object",
+        "skill-porting": "object",
+        "standard": "object"
+      }
+    },
+    "ProviderAuthManager": {
+      "kind": "class"
+    },
+    "ProviderError": {
+      "kind": "class"
+    },
+    "quota": {
+      "kind": "object",
+      "members": {
+        "activeQuota": "function",
+        "clearQuota": "function",
+        "providerQuotaNotice": "function",
+        "QUOTA_FALLBACK_HOLD_MS": "number",
+        "quotaFor": "function",
+        "quotaMessage": "function",
+        "recordQuota": "function",
+        "sanitizeProviderQuota": "function"
+      }
+    },
+    "redact": {
+      "kind": "function"
+    },
+    "redactAuthText": {
+      "kind": "function"
+    },
+    "resolveProviderPreference": {
+      "kind": "function"
+    },
+    "runInteractiveAuth": {
+      "kind": "function"
+    },
+    "SecuredConnection": {
+      "kind": "class"
+    },
+    "security": {
+      "kind": "object",
+      "members": {
+        "canonicalizePath": "function",
+        "createJsonFileRuleStore": "function",
+        "createMemoryRuleStore": "function",
+        "createPermissionEngine": "function",
+        "DECISIONS": "object",
+        "describeSecurityProfile": "function",
+        "diffSnapshots": "function",
+        "genericMapper": "object",
+        "getProfile": "function",
+        "isInside": "function",
+        "LAYERS": "object",
+        "matchSensitive": "function",
+        "normalizeRequest": "function",
+        "OPERATIONS": "object",
+        "PathError": "class",
+        "PermissionConfigError": "class",
+        "PermissionEngine": "class",
+        "PROFILE_IDS": "object",
+        "PROFILES": "object",
+        "redactText": "function",
+        "SCOPES": "object",
+        "SECURITY_EVENT_TYPES": "array",
+        "snapshotTree": "function",
+        "ToolMonitor": "class",
+        "tryCanonicalize": "function",
+        "VIOLATION_TYPES": "object"
+      }
+    },
+    "SECURITY": {
+      "kind": "object"
+    },
+    "securityGate": {
+      "kind": "function"
+    },
+    "SESSION_STATES": {
+      "kind": "array"
+    },
+    "sessionConfig": {
+      "kind": "object",
+      "members": {
+        "annotateModelValues": "function",
+        "catalogView": "function",
+        "classifyModelTier": "function",
+        "currentSelection": "function",
+        "flattenSelectOptions": "function",
+        "normalizeConfigOptions": "function",
+        "pickModelThought": "function",
+        "pinFromCatalog": "function",
+        "planConfigApply": "function",
+        "sanitizeProviderPrefs": "function",
+        "selectionError": "function"
+      }
+    },
+    "SkillError": {
+      "kind": "class"
+    },
+    "skills": {
+      "kind": "object",
+      "members": {
+        "buildPortingPrompt": "function",
+        "buildSkillContext": "function",
+        "computeReadiness": "function",
+        "computeToolDemand": "function",
+        "contractSatisfies": "function",
+        "createAgentPortingAdapter": "function",
+        "createCapabilityRegistry": "function",
+        "createCapabilityTaxonomy": "function",
+        "createFileSystemSkillStore": "function",
+        "createInMemorySkillStore": "function",
+        "createMockPortingAgent": "function",
+        "createSkillEcosystem": "function",
+        "createSkillManager": "function",
+        "createToolRegistry": "function",
+        "DEFAULT_IMPORT_LIMITS": "object",
+        "deriveExecutionLayer": "function",
+        "deriveKnowledgeLayer": "function",
+        "deriveRequirementsLayer": "function",
+        "describeSnapshot": "function",
+        "detectLicense": "function",
+        "diffNativeSkills": "function",
+        "diffSkillLayers": "function",
+        "discoverSkills": "function",
+        "importGithubSource": "function",
+        "importLocalSource": "function",
+        "KNOWLEDGE_ORIGINS": "array",
+        "KNOWLEDGE_SECTION_TYPES": "array",
+        "KNOWLEDGE_STATUSES": "array",
+        "NATIVE_SKILL_JSON_SCHEMA": "object",
+        "NATIVE_SKILL_SCHEMA_VERSION": "string",
+        "parseFrontmatter": "function",
+        "parseGithubSource": "function",
+        "PORTING_TEMPLATE_VERSION": "string",
+        "READINESS_LABELS": "array",
+        "redactSecrets": "function",
+        "REQUIREMENT_LEVELS": "array",
+        "REQUIREMENT_STATES": "array",
+        "resolveCapabilities": "function",
+        "resolveKnowledgeContext": "function",
+        "resolveSkillRequirements": "function",
+        "scanInjection": "function",
+        "scopeSkillStore": "function",
+        "securityDimension": "function",
+        "SKILL_ENGINE_VERSION": "string",
+        "SKILL_ERROR_CODES": "array",
+        "SkillEcosystem": "class",
+        "SkillError": "class",
+        "SkillManager": "class",
+        "SUPPORTED_SCHEMA_VERSIONS": "array",
+        "TOOL_CONNECTIONS": "array",
+        "TOOL_COSTS": "array",
+        "TOOL_IMPLEMENTATION": "array",
+        "TOOL_KINDS": "array",
+        "validateNativeSkill": "function"
+      }
+    },
+    "STATUS": {
+      "kind": "object"
+    },
+    "SUPPORT": {
+      "kind": "object"
+    },
+    "ToolMonitor": {
+      "kind": "class"
+    },
+    "validateAuthUrl": {
+      "kind": "function"
+    },
+    "validateSchema": {
+      "kind": "function"
+    },
+    "windowsBuild": {
+      "kind": "function"
+    }
+  },
+  "classes": {
+    "NativeAgent": [
+      "assertOpen",
+      "auth",
+      "beginLogin",
+      "cancelLogin",
+      "createSession",
+      "describeProvider",
+      "describeSecurity",
+      "detectProvider",
+      "getAuthMethods",
+      "getAuthStatus",
+      "getCompatibilityMatrix",
+      "getProviderHealth",
+      "getProviderStates",
+      "getProviderVersion",
+      "getUsageStatus",
+      "listModels",
+      "listProviders",
+      "logout",
+      "publish",
+      "readSecret",
+      "refreshAuthStatus",
+      "registerProvider",
+      "requireProvider",
+      "runtimeFor",
+      "shutdown",
+      "verifyIsolation",
+      "verifySecurity"
+    ],
+    "ProviderAuthManager": [
+      "activeLogins",
+      "beginLogin",
+      "cancelLogin",
+      "ctx",
+      "describeExecutionModes",
+      "detectProvider",
+      "entry",
+      "getAuthMethods",
+      "getAuthStatus",
+      "getAuthStatusUnlocked",
+      "getCompatibilityMatrix",
+      "getProviderHealth",
+      "getProviderStates",
+      "getProviderVersion",
+      "getUsageStatus",
+      "listAccounts",
+      "listModels",
+      "listProviderIds",
+      "logout",
+      "ownedProcesses",
+      "publicAccount",
+      "publish",
+      "refreshAuthStatus",
+      "registerAdapter",
+      "require",
+      "safeOpen",
+      "securityView",
+      "shutdown",
+      "switchAccount"
+    ],
+    "SecuredConnection": [
+      "answerHost",
+      "authenticate",
+      "cancel",
+      "checkProviderState",
+      "checkSessionDirectory",
+      "child",
+      "decide",
+      "describeSecurity",
+      "dispose",
+      "failHostRequests",
+      "hostCallback",
+      "newMonitor",
+      "newSession",
+      "onEvent",
+      "onViolation",
+      "openSession",
+      "prepareSessionContext",
+      "prompt",
+      "publish",
+      "requireInner",
+      "resolvePermission",
+      "running",
+      "sessionConfigOptions",
+      "setConfigOption",
+      "start",
+      "startOnce",
+      "stop",
+      "track"
+    ],
+    "McpRegistry": [
+      "describe",
+      "list",
+      "markDisconnected",
+      "register",
+      "sessionEntries",
+      "unregister"
+    ],
+    "AcpConnection": [
+      "assertHttpMcp",
+      "assertRunning",
+      "authenticate",
+      "cancel",
+      "emitSession",
+      "failAllPermissions",
+      "newSession",
+      "onPermissionRequest",
+      "onSessionUpdate",
+      "openSession",
+      "prepareSessionContext",
+      "prompt",
+      "resolvePermission",
+      "running",
+      "sessionConfigOptions",
+      "setConfigOption",
+      "start",
+      "startOnce",
+      "stop",
+      "trackSession"
+    ],
+    "AcpProxyConnection": [
+      "authenticate",
+      "cancel",
+      "currentPolicy",
+      "failAll",
+      "finishPending",
+      "newSession",
+      "notify",
+      "onMessage",
+      "openSession",
+      "prepareSessionContext",
+      "prompt",
+      "rejectOne",
+      "request",
+      "resolvePermission",
+      "running",
+      "sessionConfigOptions",
+      "setConfigOption",
+      "spawnHost",
+      "start",
+      "startOnce",
+      "stop",
+      "terminate"
+    ],
+    "ToolMonitor": [
+      "call",
+      "evaluate",
+      "flag",
+      "onPermission",
+      "onToolEvent"
+    ]
+  },
+  "constants": {
+    "SESSION_STATES": [
+      "cancelled",
+      "closed",
+      "completed",
+      "created",
+      "failed",
+      "initializing",
+      "ready",
+      "running",
+      "waiting_permission"
+    ],
+    "EVENT_TYPES": [
+      "message.completed",
+      "message.delta",
+      "permission.request",
+      "session.closed",
+      "session.created",
+      "session.ready",
+      "tool.completed",
+      "tool.started",
+      "turn.cancelled",
+      "turn.completed",
+      "turn.failed",
+      "turn.started",
+      "usage.updated"
+    ],
+    "AUTH_EVENTS": [
+      "auth.authenticated",
+      "auth.browser_required",
+      "auth.cancelled",
+      "auth.device_code_required",
+      "auth.expired",
+      "auth.failed",
+      "auth.method_required",
+      "auth.started",
+      "auth.waiting"
+    ],
+    "ERROR_CODES": [
+      "AUTH_EXPIRED=auth_expired",
+      "AUTH_REQUIRED=auth_required",
+      "BUSY=busy",
+      "CANCELLED=cancelled",
+      "CONFIRMATION_REQUIRED=confirmation_required",
+      "INCOMPATIBLE_VERSION=incompatible_version",
+      "INVALID_CONFIG=invalid_config",
+      "INVALID_PROVIDER_CONFIG=invalid_provider_config",
+      "INVALID_STRUCTURED_OUTPUT=invalid_structured_output",
+      "LOGIN_IN_PROGRESS=login_in_progress",
+      "NOT_INSTALLED=not_installed",
+      "OFFLINE=offline",
+      "PERMISSION_DENIED=permission_denied",
+      "POLICY_BLOCKED=policy_blocked",
+      "PROVIDER_ERROR=provider_error",
+      "PROVIDER_UNAVAILABLE=provider_unavailable",
+      "QUOTA_EXHAUSTED=quota_exhausted",
+      "RATE_LIMITED=rate_limited",
+      "SECURITY_BLOCKED=security_blocked",
+      "SECURITY_VIOLATION=security_violation",
+      "TIMEOUT=timeout",
+      "UNEXPECTED_PROMPT=unexpected_prompt",
+      "UNSAFE_URL=unsafe_url",
+      "UNSUPPORTED=unsupported",
+      "UNSUPPORTED_PROFILE=unsupported_profile"
+    ],
+    "INSTALLATION": [
+      "INCOMPATIBLE=incompatible",
+      "INSTALLED=installed",
+      "NOT_INSTALLED=not_installed",
+      "UNKNOWN=unknown",
+      "UPDATE_AVAILABLE=update_available"
+    ],
+    "AUTHENTICATION": [
+      "AUTHENTICATED=authenticated",
+      "AUTHENTICATING=authenticating",
+      "ERROR=error",
+      "EXPIRED=expired",
+      "UNAUTHENTICATED=unauthenticated",
+      "UNKNOWN=unknown"
+    ],
+    "AVAILABILITY": [
+      "AVAILABLE=available",
+      "OFFLINE=offline",
+      "QUOTA_EXHAUSTED=quota_exhausted",
+      "RATE_LIMITED=rate_limited",
+      "UNAVAILABLE=unavailable",
+      "UNKNOWN=unknown"
+    ],
+    "SECURITY": [
+      "BLOCKED=blocked",
+      "RESTRICTED=restricted",
+      "UNVERIFIED=unverified",
+      "VERIFIED=verified"
+    ],
+    "AUTH_SCOPE": [
+      "APPLICATION=application",
+      "GLOBAL=global",
+      "NONE=none"
+    ],
+    "LOGOUT_SCOPE": [
+      "APPLICATION=application",
+      "GLOBAL=global",
+      "REVOKE=revoke"
+    ],
+    "SUPPORT": [
+      "NEEDS_VERIFICATION=needs_verification",
+      "REQUIRES_USER=requires_user",
+      "SUPPORTED_UNVERIFIED=supported_unverified",
+      "UNSUPPORTED=unsupported",
+      "VERIFIED=verified"
+    ],
+    "OPERATIONS": [
+      "APP=app",
+      "DIRECTORY_LIST=directory.list",
+      "FILE_DELETE=file.delete",
+      "FILE_EDIT=file.edit",
+      "FILE_READ=file.read",
+      "FILE_WRITE=file.write",
+      "MCP=mcp",
+      "NETWORK=network",
+      "SEARCH=search",
+      "SHELL=shell",
+      "SUBAGENT=subagent",
+      "UNKNOWN=unknown"
+    ],
+    "STATUS": [
+      "AUTH_REQUIRED=auth_required",
+      "AVAILABLE=available",
+      "INCOMPATIBLE=incompatible",
+      "INSTALLED=installed",
+      "NOT_INSTALLED=not_installed",
+      "POLICY_BLOCKED=policy_blocked",
+      "SECURITY_BLOCKED=security_blocked"
+    ]
+  },
+  "deepPaths": {
+    "src/acp/acp-client": [
+      "ACP_PROTOCOL_VERSION",
+      "AcpConnection",
+      "BLOCK_REASONS",
+      "ProviderError",
+      "classify",
+      "readFingerprint",
+      "requestSummary",
+      "sanitizeRequest",
+      "toolArgs"
+    ],
+    "src/acp/acp-proxy": [
+      "AcpProxyConnection",
+      "deserializeError",
+      "killTree"
+    ],
+    "src/acp/acp-proxy-host": [],
+    "src/acp/embedded-inputs": [
+      "EMBEDDED_NOTE",
+      "MAX_FILE_BYTES",
+      "MAX_TOTAL_BYTES",
+      "collectEmbeddedInputs"
+    ],
+    "src/acp/sdk-peer": [
+      "SdkPeer",
+      "isRpcError",
+      "loadSdk"
+    ],
+    "src/providers/quota": [
+      "QUOTA_FALLBACK_HOLD_MS",
+      "activeQuota",
+      "clearQuota",
+      "providerQuotaNotice",
+      "quotaFor",
+      "quotaMessage",
+      "recordQuota",
+      "sanitizeProviderQuota"
+    ],
+    "src/providers/session-config": [
+      "annotateModelValues",
+      "catalogView",
+      "classifyModelTier",
+      "currentSelection",
+      "flattenSelectOptions",
+      "normalizeConfigOptions",
+      "pickModelThought",
+      "pinFromCatalog",
+      "planConfigApply",
+      "sanitizeProviderPrefs",
+      "selectionError"
+    ],
+    "src/providers/status": [
+      "STATUS",
+      "applyRiskAcceptance",
+      "isUsable",
+      "platformClass",
+      "securityGate",
+      "windowsBuild"
+    ],
+    "src/runtime/agy-environment": [
+      "APP_DATA_DIR",
+      "SETTINGS",
+      "personalGeminiDir",
+      "prepareAgyEnvironment"
+    ],
+    "src/runtime/env": [
+      "BLOCKED_ENV",
+      "filteredEnv"
+    ],
+    "src/runtime/interactive-auth": [
+      "psQuote",
+      "runInteractiveAuth",
+      "safeLauncherText"
+    ],
+    "src/runtime/process-manager": [
+      "agyAcpArgs",
+      "findPackageFile",
+      "moduleSearchRoots",
+      "opencodeAcpArgs",
+      "readVersion",
+      "resolveAgyBinary",
+      "resolveBundledCodexNative",
+      "resolveCodexAcpEntry",
+      "resolveCodexBinary",
+      "resolveOpencodeBinary",
+      "resolveOpencodeNativeFromShim",
+      "spawnRuntime"
+    ],
+    "src/runtime/redirected-path": [
+      "resolvePhysicalDir"
+    ]
+  }
+}
