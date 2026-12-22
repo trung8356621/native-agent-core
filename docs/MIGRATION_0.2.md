@@ -16,7 +16,7 @@ When a request is rejected (by policy, by the user or by a timeout) the client a
 
 `agent.verifyIsolation({ providerId })` now delegates to `agent.verifySecurity({ providerId, profile: 'skill-porting' })`: it creates a throwaway private job, verifies it and removes it. The result keeps the 0.1.x fields (`verified`, `mode`, `provider`, `workspace`, `problems`) and adds the security description (`profile`, `enforcement`, `verification`, `osIsolation`, `limitations`, `providerVersion`, `checkedAt`). The old OpenCode check (a per-tool deny file in the session workspace, `src/providers/opencode-isolation.js`) is removed.
 
-Only providers with a `security` descriptor can pass: OpenCode 2.5.1 and Antigravity CLI 1.5.32 and 1.6.0. Codex reports `verified: false`.
+Only providers with a `security` descriptor can pass: OpenCode 2.5.1 and Antigravity CLI 1.5.32, 1.6.0 and 1.6.1. Codex reports `verified: false`.
 
 ### 4. Skill porting runs in the `skill-porting` profile
 

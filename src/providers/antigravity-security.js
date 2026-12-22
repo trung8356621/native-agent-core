@@ -22,7 +22,7 @@
  *   boundary.
  *
  * This is cooperative enforcement: agy refuses or asks because its own code does so. It is not an
- * OS sandbox. Tested on agy 1.5.32 and 1.6.0; other versions are refused for secured profiles.
+ * OS sandbox. Tested on agy 1.5.32, 1.6.0 and 1.6.1; other versions are refused for secured profiles.
  */
 
 const fs = require('node:fs');
@@ -31,7 +31,7 @@ const { execFile } = require('node:child_process');
 const { OPERATIONS } = require('../security/operations');
 const common = require('./job-common');
 
-const TESTED_VERSIONS = Object.freeze(['1.5.32', '1.6.0']);
+const TESTED_VERSIONS = Object.freeze(['1.5.32', '1.6.0', '1.6.1']);
 const APP_DATA_DIR = 'native-agent';
 
 /** Permission resource types documented for the CLI (antigravity.google/docs/permissions). */
@@ -360,7 +360,7 @@ function createAntigravityJob({ binary, profile, workspace = null, baseDir = nul
 
 const ANTIGRAVITY_SECURITY_LIMITATIONS = Object.freeze([
   'Enforcement relies on agy applying its own permission settings, hooks and session/request_permission; it is not an OS sandbox.',
-  'Tested on agy 1.5.32 and 1.6.0; agy 1.5.24 and older ignored permission rules over ACP and are refused.',
+  'Tested on agy 1.5.32, 1.6.0 and 1.6.1; agy 1.5.24 and older ignored permission rules over ACP and are refused.',
   'Secured jobs use the existing Google sign-in that agy finds in the operating system credential store; the subscription quota of that account is consumed.',
   'agy offers only one-time Allow/Deny over ACP; persistent decisions are stored by the application, never by agy.',
   'The terminal sandbox needs Windows 11 24H2 or later; on older systems shell commands are only blocked by deny rules and the hook.',

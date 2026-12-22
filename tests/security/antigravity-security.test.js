@@ -180,6 +180,9 @@ test('restriction and provider refusal detection', () => {
   assert.match(agy.restriction({ toolName: 'read_file', optionKinds: ['allow_once'] }), /one-time rejection/);
   assert.equal(agy.providerRejected({ status: 'failed', failure: 'permission check failed for read_file "x": Permission denied for read_file(x). Matches user-configured deny rule.' }), true);
   assert.equal(agy.providerRejected({ status: 'failed', failure: 'tool call denied by pre-tool hook: no' }), true);
+  // Refusal texts recorded by the real agy 1.6.1 canary.
+  assert.equal(agy.providerRejected({ status: 'failed', failure: 'tool call denied by pre-tool hook: This tool is not available in this session.' }), true);
+  assert.equal(agy.providerRejected({ status: 'failed', failure: 'permission check failed for read_file "D:\\ws\\.env": user denied permission for read_file(D:\\ws\\.env)' }), true);
   assert.equal(agy.providerRejected({ status: 'completed', failure: 'Matches user-configured deny rule' }), false);
   assert.equal(agy.providerRejected({ status: 'failed', failure: 'network timeout' }), false);
   assert.equal(agy.providerRejected({ status: 'failed' }), false);
@@ -188,7 +191,7 @@ test('restriction and provider refusal detection', () => {
 test('descriptor: two secured profiles, tested version, honest limitations', () => {
   const d = agy.antigravityProviderSecurity({ resolveBinary: () => null });
   assert.deepEqual(d.profiles, ['skill-porting', 'restricted']);
-  assert.deepEqual(d.testedVersions, ['1.5.32', '1.6.0']);
+  assert.deepEqual(d.testedVersions, ['1.5.32', '1.6.0', '1.6.1']);
   assert.equal(d.enforcement, 'cooperative-provider-permission');
   assert.ok(d.limitations.some((l) => /not an OS sandbox/.test(l)));
   assert.throws(() => agy.antigravityProviderSecurity({}), /resolveBinary/);

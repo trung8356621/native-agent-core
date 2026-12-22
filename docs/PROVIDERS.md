@@ -4,7 +4,7 @@
 |---|---|---|---|
 | `opencode` | `opencode acp` | Shared runtime, user's OpenCode setup; free models by default, no paid fallback | Verified for OpenCode 2.5.1: private job, mandatory ask gate, no login (free models only) |
 | `openai-codex` | `@agentclientprotocol/codex-acp` | ChatGPT login only; API keys removed from the environment | Unavailable (no verified permission gate) |
-| `google-antigravity` | `agy acp` | Own environment, not the personal `~/.gemini`; security gate kept on Windows 10 | Verified for agy 1.5.32 and 1.6.0: private job, strict prompts, deny rules, tool hook and execution witness; existing sign-in (subscription quota) |
+| `google-antigravity` | `agy acp` | Own environment, not the personal `~/.gemini`; security gate kept on Windows 10 | Verified for agy 1.5.32, 1.6.0 and 1.6.1: private job, strict prompts, deny rules, tool hook and execution witness; existing sign-in (subscription quota) |
 | `anthropic-claude-code` | not started | `policy_blocked`; PATH discovery only | Unavailable |
 | `mock-acp` | fake ACP agent | Only when the consumer passes `mockAgentPath` | Test double (always verifies) |
 
@@ -44,7 +44,7 @@ Secured execution and sign-in:
 | Mode | Antigravity | OpenCode | Codex |
 |---|---|---|---|
 | Normal | personal sign-in | personal setup and sign-in | application profile |
-| Restricted / skill-porting | personal sign-in inside a private verified job (canary-verified on 1.5.32 and 1.6.0) | anonymous: the private job does not inherit sign-in, plugins, approvals or history (they share one database), so only free models | unavailable |
+| Restricted / skill-porting | personal sign-in inside a private verified job (canary-verified on 1.5.32, 1.6.0 and 1.6.1) | anonymous: the private job does not inherit sign-in, plugins, approvals or history (they share one database), so only free models | unavailable |
 | Anonymous | unavailable | free models | unavailable |
 
 The live table is available at runtime from `getCompatibilityMatrix()` and `describeExecutionModes()`.
