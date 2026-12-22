@@ -14,7 +14,7 @@ const { serializePolicy } = require('../permission/policy');
 const { createPermissionEngine, PermissionEngine } = require('../security/engine');
 const { getProfile, describeSecurityProfile } = require('../security/profiles');
 const { normalizeRequest, OPERATIONS } = require('../security/operations');
-const { ToolMonitor, executedWithoutApproval } = require('../security/tool-monitor');
+const { ToolMonitor, executedWithoutApproval, primaryViolation } = require('../security/tool-monitor');
 const { createMcpToolRegistry, sessionToolCheck } = require('../security/mcp-tools');
 const { snapshotTree, diffSnapshots } = require('../security/snapshot');
 const { securityEvent } = require('../security/events');
@@ -793,8 +793,9 @@ class AgentSession extends EventEmitter {
       state: { status: state.status || (state.verified === null ? 'not-verified' : 'clean'), problems: state.problems || [] },
     };
     if (!trusted) {
-      this.securityEvent('turn.discarded', { sessionId: this.id, turnId: this.turnId, reason: critical[0] ? critical[0].type : (fsDiff.changes.length ? 'workspace.unexpected_change' : 'state.unexpected_change') });
-      const err = tagged('security_violation', `Security enforcement could not be established for this turn (${critical[0] ? critical[0].type : (fsDiff.changes.length ? 'unexpected filesystem change' : 'unexpected provider state change')}). The output was discarded.`);
+      const primary = primaryViolation(critical, security.warnings);
+      this.securityEvent('turn.discarded', { sessionId: this.id, turnId: this.turnId, reason: primary ? primary.type : (fsDiff.changes.length ? 'workspace.unexpected_change' : 'state.unexpected_change') });
+      const err = tagged('security_violation', `Security enforcement could not be established for this turn (${primary ? primary.type : (fsDiff.changes.length ? 'unexpected filesystem change' : 'unexpected provider state change')}). The output was discarded.`);
       err.security = security;
       throw err;
     }

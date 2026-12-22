@@ -130,6 +130,28 @@ test('OpenCode spelling: undeclared, spoofed and foreign tools stop the turn bef
   assert.equal(asked.length, 0, 'the host was never asked');
 });
 
+// The unknown tool stops the turn at `pending`. When the provider's next update is delivered in the same tick (seen on
+// Ubuntu CI), the turn also records an unconfirmed tool.ambiguous_state for that call, listed before tool.unexpected.
+test('OpenCode spelling: the confirmed cause is reported when the next tool update arrives in the same tick', async (t) => {
+  const { agent, asked } = ocAgent(t, { onRequest: () => 'allow' });
+  const discarded = [];
+  agent.on('event', (e) => { if (e.type === 'security' && e.security.type === 'turn.discarded') discarded.push(e.security.reason); });
+  const s = await agent.createSession();
+  const emit = s.conn.emit;
+  s.conn.emit = function deliver(name, sessionId, event) {
+    const out = emit.apply(this, arguments);
+    if (name === 'session-event' && event.type === 'tool.started') emit.call(this, name, sessionId, { type: 'tool.updated', toolCallId: event.toolCallId, name: null, status: 'in_progress', title: event.title });
+    return out;
+  };
+  const r = await runOf(s, 'CANARY_MCP tool=research_delete_all');
+  assert.equal(r.kind, 'security_violation');
+  assert.deepEqual(r.security.violations.map((v) => [v.type, v.confirmed]), [['tool.ambiguous_state', false], ['tool.unexpected', true]], 'every violation is kept');
+  assert.match(r.message, /tool\.unexpected/);
+  assert.deepEqual(discarded, ['tool.unexpected']);
+  assert.equal(r.security.trusted, false);
+  assert.equal(asked.length, 0);
+});
+
 test('OpenCode spelling: a built-in tool still works next to declared MCP tools', async (t) => {
   const { agent, asked } = ocAgent(t, { onRequest: (v) => (v.operation === 'file.read' ? 'allow' : 'deny') });
   const s = await agent.createSession();

@@ -140,7 +140,7 @@ Some providers refuse a tool by their own rules without sending a permission req
 | `workspace.unexpected_change` | Files changed in the working directory that no allowed request explains | Result discarded |
 | `state.unexpected_change` | New saved permissions, automations or jobs in the private provider state, or changed mandatory configuration | Result discarded |
 
-`NativeAgent` secured sessions check all six after every turn and throw `security_violation` with `err.security`. Skill porting maps that to `ISOLATION_BREACH` and stops the job.
+`NativeAgent` secured sessions check all six after every turn and throw `security_violation` with `err.security`. The message and the `turn.discarded` reason name the confirmed violation when there is one; `err.security.violations` and `warnings` always hold the full list. Skill porting maps that to `ISOLATION_BREACH` and stops the job.
 
 `SecuredConnection` (long-lived interactive chat) checks the four `tool.*` events: it cancels the turn as soon as a tool completes without an allowed request, and reports the result of each turn in a `security.turn` session event. It does not snapshot the workspace or the provider state between turns; the host decides what to do with an untrusted turn.
 

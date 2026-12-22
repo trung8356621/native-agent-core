@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createAgent, createPermissionEngine, ToolMonitor } = require('../../src/index');
+const { primaryViolation } = require('../../src/security/tool-monitor');
 
 const FAKE_ACP = path.join(__dirname, '..', 'fixtures', 'fake-acp-agent.js');
 
@@ -217,6 +218,17 @@ test('tool monitor: out-of-order events and duplicate decisions', () => {
   stuck.onToolEvent({ toolCallId: 'd', status: 'in_progress' });
   stuck.onPermission({ toolCallId: 'd', decision: 'reject' });
   assert.equal(stuck.evaluate().violations[0].type, 'tool.ambiguous_state', 'rejected but never terminal');
+});
+
+test('a discarded turn is named after its confirmed violation; nothing is dropped or upgraded', () => {
+  const ambiguous = { type: 'tool.ambiguous_state', confirmed: false };
+  const unexpected = { type: 'tool.unexpected', confirmed: true };
+  const unauthorized = { type: 'tool.unauthorized_execution', confirmed: true };
+  assert.equal(primaryViolation([ambiguous, unexpected]), unexpected);
+  assert.equal(primaryViolation([ambiguous, unauthorized]), unauthorized);
+  assert.equal(primaryViolation([ambiguous], [unexpected]), unexpected, 'an unknown tool that was rejected is only a warning, but it is the known cause');
+  assert.equal(primaryViolation([ambiguous]), ambiguous, 'alone it is still reported as ambiguous');
+  assert.equal(primaryViolation([], [unexpected]), null, 'a warning never discards a turn');
 });
 
 test('provider-side refusal (no permission request, provider deny message) is a rejection, not an ambiguous state', async () => {

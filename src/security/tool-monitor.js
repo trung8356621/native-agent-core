@@ -138,4 +138,16 @@ function executedWithoutApproval(executed, calls) {
   return out;
 }
 
-module.exports = { ToolMonitor, VIOLATION_TYPES, executedWithoutApproval };
+/**
+ * The violation that names a discarded turn: the first confirmed one, otherwise the first. Reporting only: which
+ * violations discard the turn is decided by the caller. One call can record both an unconfirmed
+ * `tool.ambiguous_state` and a confirmed `tool.unexpected`, depending on how much the provider sent before the stop.
+ * @param {object[]} critical violations that discard the turn
+ * @param {object[]} [warnings] other violations of the same turn
+ */
+function primaryViolation(critical, warnings = []) {
+  if (!critical.length) return null;
+  return critical.find((v) => v.confirmed) || warnings.find((v) => v.confirmed) || critical[0];
+}
+
+module.exports = { ToolMonitor, VIOLATION_TYPES, executedWithoutApproval, primaryViolation };
