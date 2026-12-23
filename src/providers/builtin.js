@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('../acp/acp-proxy');
 const opencodeSecurity = require('./opencode-security');
+const { DeepSeekHarnessConnection, detectHarness } = require('./deepseek-harness');
 const { antigravityProviderSecurity } = require('./antigravity-security');
 const { createMockJob, MOCK_SECURITY_LIMITATIONS } = require('./mock-security');
 const { genericMapper } = require('../security/operations');
@@ -90,6 +91,16 @@ const OPENCODE_SECURITY = Object.freeze({
   },
 });
 
+const DEEPSEEK_HARNESS_SECURITY = Object.freeze({
+  verifiedPlatforms: [],
+  findings: {
+    default: 'SECURITY_BLOCKED: DeepSeek Harness là bản xem trước, chưa có sandbox hệ điều hành. Mọi công cụ bị tắt và bị cổng nội bộ chặn; chỉ bật cho thử nghiệm DEV cá nhân.',
+  },
+  findingIds: {
+    default: 'deepseek-harness-dev-preview-no-os-sandbox',
+  },
+});
+
 const OPENCODE_FREE_DATA_WARNING =
   'Một số model miễn phí OpenCode có thể lưu hoặc dùng dữ liệu để cải thiện dịch vụ (tùy model). Không gửi secret ngoài phạm vi ứng dụng.';
 
@@ -132,6 +143,7 @@ function buildBuiltinProviders({
   platform = process.platform,
   release,
   env = process.env,
+  deepseekHarness = null,
 } = {}) {
   if (!runtimeDir) throw new Error('runtimeDir is required');
   const providers = [];
@@ -289,6 +301,34 @@ function buildBuiltinProviders({
       sourceEnv: env,
     }),
   });
+
+  // Experimental and paid per token: listed only when the host supplies its spending gate (`authorize`).
+  if (deepseekHarness && typeof deepseekHarness.authorize === 'function') {
+    providers.push({
+      id: 'deepseek-harness',
+      kind: 'acp',
+      label: 'DeepSeek Harness (ACP, thử nghiệm)',
+      billing: 'Trừ vào số dư DeepSeek API của bạn, trong ngân sách của ứng dụng. Chỉ chạy tác vụ tách riêng, không có công cụ.',
+      experimental: true,
+      isolatedTasksOnly: true,
+      taskInputs: 'embedded',
+      capabilities: { ...unknownCapability(), streaming: true, cancellation: true, sessionResume: true, toolCalls: false, mcp: false, files: false, images: false },
+      detect() { return detectHarness({ configuredDir: (settings() || {}).deepseekHarnessDir || '', platform }); },
+      async availability() {
+        const d = await this.detect();
+        if (!d.available) return { status: STATUS.NOT_INSTALLED, reason: 'Chưa cài DeepSeek Harness.' };
+        const gate = applyRiskAcceptance(securityGate(DEEPSEEK_HARNESS_SECURITY, platform, release), ((settings() || {}).riskAcceptance || {})['deepseek-harness']);
+        if (gate) return { ...gate, version: d.version, installed: true };
+        return { status: STATUS.INSTALLED, version: d.version, installed: true };
+      },
+      connect(detected, policy) {
+        return new DeepSeekHarnessConnection({
+          clientInfo, policy, trace: traceTo(runtimeDir), detected, runtimeDir, env,
+          authorize: deepseekHarness.authorize, reuseTurns: deepseekHarness.reuseTurns || 1,
+        });
+      },
+    });
+  }
 
   if (includeMock && mockAgentPath) {
     providers.push({

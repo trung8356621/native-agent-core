@@ -14,6 +14,10 @@ Provider authentication and consumer SDK, see [docs/AUTHENTICATION.md](docs/AUTH
 - Compatibility contract 1 with baseline `compat/baselines/v0.2.0.json`, `npm run compat`, three synthetic consumer fixtures and a strict TypeScript consumer in CI. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - The package now ships `compat/`. The mock ACP agent accepts a scripted `MOCK_REPLY<<…>>MOCK_REPLY` block for deterministic structured-output tests.
 
+Experimental DeepSeek Harness provider (additive):
+
+- `deepseek-harness` over the official ACP server, listed only when the host passes `deepseekHarness.authorize` (its spending gate) and off until the user accepts the risk. A loopback gateway holds the API key, refuses every request that offers a tool, forwards listed fields only and reports real token usage. Tasks of one workspace can share a session (`reuseTurns`). No OS sandbox: personal development only.
+
 Run correlation, budgets and outcomes (additive), see [docs/RUN_CONTROL.md](docs/RUN_CONTROL.md):
 
 - `createSession({ externalRunId, budget })` and `run({ externalRunId })`. The id is copied onto event envelopes, security and permission-engine audit events, the host permission callback and outcomes; `sessionId`, `turnId` and `correlationId` are unchanged.
