@@ -149,6 +149,13 @@ class DeepSeekGateway {
     const usage = { input: 0, cached: 0, output: 0, reasoning: 0 };
     let reported = false;
     let accepted = true;
+    let booked = false;
+    const book = () => {
+      if (booked || !reported) return;
+      booked = true;
+      grant.settle(usage);
+      this.onUsage({ ...usage });
+    };
     try {
       const up = await this.fetchImpl(`${this.upstream}/v1/messages`, {
         method: 'POST', redirect: 'error', signal: abort.signal, body: payload,
@@ -184,9 +191,10 @@ class DeepSeekGateway {
         }
       }
       // Book the turn before the Harness sees its end, so the next request reads an up-to-date ledger.
-      if (reported) { grant.settle(usage); this.onUsage({ ...usage }); }
+      book();
       res.end();
     } finally {
+      book(); // the Harness may hang up after the last event it needs, before the stream itself ends: usage is final by then
       grant.settle(accepted ? null : false); // no-op once settled
     }
   }

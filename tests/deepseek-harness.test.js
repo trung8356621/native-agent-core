@@ -108,6 +108,41 @@ test('the gateway answers only its own token', async (t) => {
   assert.equal((await fetch(`${url}/v1/files`, { method: 'POST', headers: { 'x-api-key': g.token }, body: '{}' })).status, 404);
 });
 
+test('usage reported before the client hangs up is booked as it is, once; without usage the worst case stays', async (t) => {
+  const http = require('node:http');
+  let withUsage = true;
+  const up = http.createServer((_q, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"type":"message_start","message":{"usage":{"input_tokens":100,"cache_read_input_tokens":40,"output_tokens":1}}}\n\n');
+    if (withUsage) res.write('data: {"type":"message_delta","usage":{"output_tokens":25}}\n\n');
+    // never ended: the client leaves first
+  });
+  await new Promise((r) => { up.listen(0, '127.0.0.1', r); });
+  const settled = [];
+  const used = [];
+  const g = new DeepSeekGateway({
+    upstream: `http://127.0.0.1:${up.address().port}`, onUsage: (u) => used.push(u),
+    authorize: async () => { let open = true; return { apiKey: 'k', settle: (u) => { if (open) { open = false; settled.push(u); } } }; },
+  });
+  t.after(() => { g.stop(); up.closeAllConnections(); up.close(); });
+  const url = await g.start();
+  const leave = async (marker) => {
+    const ctl = new AbortController();
+    const res = await fetch(`${url}/v1/messages`, { method: 'POST', signal: ctl.signal, headers: { 'x-api-key': g.token }, body: JSON.stringify({ model: 'deepseek-flash', messages: [{ role: 'user', content: 'x' }] }) });
+    const reader = res.body.getReader();
+    let text = '';
+    while (!text.includes(marker)) text += Buffer.from((await reader.read()).value).toString();
+    const n = settled.length;
+    ctl.abort();
+    for (let i = 0; i < 100 && settled.length === n; i += 1) await new Promise((r) => { setTimeout(r, 20); });
+  };
+  await leave('message_delta');
+  withUsage = false;
+  await leave('message_start');
+  assert.deepEqual(settled, [{ input: 100, cached: 40, output: 25, reasoning: 0 }, null]);
+  assert.equal(used.length, 1);
+});
+
 test('listed only with a spending gate, experimental, and off until the user accepts the risk', async () => {
   const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-l-'));
   const find = (o) => buildBuiltinProviders({ runtimeDir, ...o }).find((p) => p.id === 'deepseek-harness');
