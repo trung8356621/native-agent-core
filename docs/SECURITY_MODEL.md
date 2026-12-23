@@ -15,7 +15,7 @@ This page describes what the library enforces, how, and where the limits are. Re
 | Persistent ("always") decisions | No | Yes, stored by the application | Provider-native |
 | Provider job | Private, verified, removed after use | Private, verified, removed after use | Shared runtime with the user's provider setup |
 | Provider login | OpenCode: not used (free models only). Antigravity: the existing sign-in, found by agy itself | Same as `skill-porting` | User's login |
-| Verified providers | OpenCode 2.5.1, Antigravity CLI 1.5.32, 1.6.0 and 1.6.1 | OpenCode 2.5.1, Antigravity CLI 1.5.32, 1.6.0 and 1.6.1 | Any |
+| Verified providers | OpenCode 2.5.1, Antigravity CLI 1.5.32, 1.6.0, 1.6.1 and 1.6.2 | OpenCode 2.5.1, Antigravity CLI 1.5.32, 1.6.0, 1.6.1 and 1.6.2 | Any |
 | OS isolation | No | No | No |
 
 `describeSecurity()`, `verifySecurity()`, `session.security` and `SecuredConnection.describeSecurity()` return this information in machine-readable form, including `osIsolation: false` and the list of limitations.
@@ -116,7 +116,7 @@ Each secured Antigravity session runs `agy acp` in its own job:
 | Execution witness | A `PostToolUse` hook records every tool that actually ran, with the ACP `toolCallId` | After each turn every recorded execution must match a host-approved call, otherwise `tool.unauthorized_execution` |
 | Plugins and MCP | Built-in plugins disabled in the job, empty MCP configuration | Enabled plugins or new project state (where agy keeps saved grants) fail the turn |
 | Project customization | `.agents` folders between the working directory and its repository root would add hooks, MCP servers or plugins | Verification fails if one exists |
-| Version | Only tested versions are accepted (1.5.32, 1.6.0, 1.6.1) | `agy --version` before every job |
+| Version | Only tested versions are accepted (1.5.32, 1.6.0, 1.6.1, 1.6.2) | `agy --version` before every job |
 | Cleanup | Job removed after success, failure, timeout and cancellation; stale jobs swept after 6 hours | `job.cleanup` events |
 
 agy offers only one-time Allow and Deny over ACP. Persistent decisions are stored by the application (`restricted` profile), never by agy. Hooks fail open when the hook process itself crashes, so the hook is a second layer and a witness; the deny rules and strict prompts are the primary control. Secured Antigravity sessions consume the subscription quota of the signed-in account; no paid API is used.
@@ -151,7 +151,7 @@ Rejections use `reject_once`. If a request offers no `reject_once` option, the p
 | Provider | `skill-porting` / `restricted` | Notes |
 |---|---|---|
 | OpenCode | Verified for 2.5.1 | Reference adapter. Other versions fail verification until tested. |
-| Antigravity CLI (`agy`) | Verified for 1.5.32, 1.6.0 and 1.6.1 | Settings deny rules + `strict` prompts + tool hook. 1.5.24 and older ignored permission rules over ACP and are refused. |
+| Antigravity CLI (`agy`) | Verified for 1.5.32, 1.6.0, 1.6.1 and 1.6.2 | Settings deny rules + `strict` prompts + tool hook. 1.5.24 and older ignored permission rules over ACP and are refused. |
 | Codex ACP | Unavailable | No verified permission gate. Use `standard`. |
 | Mock ACP | Test double | Generic mapping, always verifies. For tests and examples only. |
 | Custom providers | Unavailable unless they supply a `security` descriptor | See `ProviderSecurity` in `src/index.d.ts`. |

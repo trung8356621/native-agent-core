@@ -34,7 +34,7 @@ Runtime (0.1.x):
 Security (0.2.0):
 
 - Execution profiles: `skill-porting` (no tools at all), `restricted` (host decides every tool request), `standard` (0.1.x behavior)
-- Secured sessions run the provider in a private, verified job (OpenCode 2.5.1: mandatory ask gate; Antigravity CLI 1.5.32, 1.6.0 and 1.6.1: strict prompts, deny rules, tool hook and execution witness; both with private HOME and state, version pin, cleanup)
+- Secured sessions run the provider in a private, verified job (OpenCode 2.5.1: mandatory ask gate; Antigravity CLI 1.5.32, 1.6.0, 1.6.1 and 1.6.2: strict prompts, deny rules, tool hook and execution witness; both with private HOME and state, version pin, cleanup)
 - Permission engine on operations and resources: provider restriction → profile → mandatory exclusions → allow rules → host callback; once/session/persistent decisions owned by the application
 - Windows-aware path canonicalization (traversal, symlinks, junctions, UNC, device paths, ADS) and sensitive-file exclusions that allowlists cannot override
 - Tool-call monitoring by call id, workspace and provider-state checks, structured security events with secret redaction
@@ -173,7 +173,7 @@ const result = await session.run({ prompt: 'Summarize notes.md' }); // result.se
 | Shell | rejected | rejected | provider decides |
 | `.env`, keys, credential stores | rejected | rejected | provider decides |
 | Provider | private verified job | private verified job | shared runtime, user's setup |
-| Verified providers | OpenCode 2.5.1, Antigravity CLI 1.5.32, 1.6.0 and 1.6.1 | OpenCode 2.5.1, Antigravity CLI 1.5.32, 1.6.0 and 1.6.1 | all |
+| Verified providers | OpenCode 2.5.1, Antigravity CLI 1.5.32, 1.6.0, 1.6.1 and 1.6.2 | OpenCode 2.5.1, Antigravity CLI 1.5.32, 1.6.0, 1.6.1 and 1.6.2 | all |
 
 Enforcement is **cooperative**: the provider is configured so it must ask before every tool, the library answers each request and checks afterwards that nothing ran without permission. It is not an OS sandbox. Secured OpenCode jobs do not use your OpenCode login, so only the free models OpenCode offers without login are available. Secured Antigravity jobs use the existing agy sign-in (found by agy in the operating system credential store) and consume that account's subscription quota. Read [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) and [docs/PERMISSIONS.md](docs/PERMISSIONS.md). Run `node examples/restricted-session/index.js` for a mock walkthrough.
 
@@ -319,7 +319,7 @@ Details: [docs/skill-security.md](docs/skill-security.md).
 | Electron main process | Supported, no Electron import |
 | Consumers that do not use skills | Unchanged behavior (0.1.1 API kept) |
 | Porting with the mock provider | Tested |
-| Porting with real providers | OpenCode 2.5.1 (free models) and Antigravity CLI 1.5.32, 1.6.0 and 1.6.1 (subscription quota), both in the `skill-porting` profile; Codex is refused (no verified permission gate) |
+| Porting with real providers | OpenCode 2.5.1 (free models) and Antigravity CLI 1.5.32, 1.6.0, 1.6.1 and 1.6.2 (subscription quota), both in the `skill-porting` profile; Codex is refused (no verified permission gate) |
 | Real-world discovery of `AgriciDaniel/claude-seo` | Tested read-only (38 skills, 24 agent definitions, MIT) |
 | Browsers, Deno, Bun | Not supported |
 
@@ -329,7 +329,7 @@ Details: [docs/skill-security.md](docs/skill-security.md).
 |---|---|---|---|---|---|
 | `opencode` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Verified (2.5.1) | Free models by default. No paid fallback |
 | `openai-codex` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Unavailable | ChatGPT login only. API keys are not used |
-| `google-antigravity` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Verified (agy 1.5.32, 1.6.0, 1.6.1) | `standard` stays gated on Windows 10; agy 1.5.24 and older are refused |
+| `google-antigravity` | Implemented, security opt-in | ACP | HTTP when the runtime advertises it | Verified (agy 1.5.32, 1.6.0, 1.6.1, 1.6.2) | `standard` stays gated on Windows 10; agy 1.5.24 and older are refused |
 | `anthropic-claude-code` | Policy blocked | Not started | No | Unavailable | Discovery only |
 | `mock-acp` | Test and demo | Fake ACP | HTTP | Test double | Not a real model |
 
@@ -368,7 +368,7 @@ Unknown capabilities stay `unknown`. This project is not affiliated with, endors
 - Sign-in completion with a real account has not been exercised for any provider in automated tests (they use a simulated CLI). Antigravity, OpenCode and Codex flows were verified up to the provider's sign-in page or device code; existing sign-ins, model listing and quota were verified against real CLIs.
 - Some human-readable messages from the provider layer are in Vietnamese; handle errors by `code`, not by message text.
 - Secured profiles are cooperative enforcement, not an OS sandbox, and there is no network isolation. A provider that runs a tool without asking is detected after the fact where possible, not prevented.
-- Only OpenCode 2.5.1 and Antigravity CLI 1.5.32, 1.6.0 and 1.6.1 are verified for `skill-porting` and `restricted`. Other versions fail verification until tested; other providers are unavailable in secured profiles.
+- Only OpenCode 2.5.1 and Antigravity CLI 1.5.32, 1.6.0, 1.6.1 and 1.6.2 are verified for `skill-porting` and `restricted`. Other versions fail verification until tested; other providers are unavailable in secured profiles.
 - Secured OpenCode jobs run without the user's OpenCode login: only free models that need no login. Free models may retain prompts; do not send confidential data.
 - Security testing so far is on Windows 10 with Node.js 22.
 

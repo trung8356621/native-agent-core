@@ -10,7 +10,7 @@
 const MODES = Object.freeze({
   'google-antigravity': {
     normal: { available: true, auth: 'personal', note: 'Dedicated agy configuration folder; the sign-in comes from the OS keyring.' },
-    restricted: { available: true, auth: 'personal', note: 'Private job (own gemini dir/HOME, deny rules, hooks); the Google sign-in is resolved by agy from the OS keyring. Verified by canaries on 1.5.32, 1.6.0 and 1.6.1.' },
+    restricted: { available: true, auth: 'personal', note: 'Private job (own gemini dir/HOME, deny rules, hooks); the Google sign-in is resolved by agy from the OS keyring. Verified by canaries on 1.5.32, 1.6.0, 1.6.1 and 1.6.2.' },
     skillPorting: { available: true, auth: 'personal', note: 'Same private job with every tool rejected.' },
     anonymous: { available: false, auth: 'none', note: 'Antigravity requires a Google account.' },
   },

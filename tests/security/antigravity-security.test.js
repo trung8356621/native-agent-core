@@ -191,7 +191,7 @@ test('restriction and provider refusal detection', () => {
 test('descriptor: two secured profiles, tested version, honest limitations', () => {
   const d = agy.antigravityProviderSecurity({ resolveBinary: () => null });
   assert.deepEqual(d.profiles, ['skill-porting', 'restricted']);
-  assert.deepEqual(d.testedVersions, ['1.5.32', '1.6.0', '1.6.1']);
+  assert.deepEqual(d.testedVersions, ['1.5.32', '1.6.0', '1.6.1', '1.6.2']);
   assert.equal(d.enforcement, 'cooperative-provider-permission');
   assert.ok(d.limitations.some((l) => /not an OS sandbox/.test(l)));
   assert.throws(() => agy.antigravityProviderSecurity({}), /resolveBinary/);

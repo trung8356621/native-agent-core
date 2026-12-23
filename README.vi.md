@@ -30,7 +30,7 @@ Runtime (0.1.x):
 Bảo mật (0.2.0):
 
 - Execution profile: `skill-porting` (không có tool nào), `restricted` (host quyết định từng yêu cầu tool), `standard` (hành vi 0.1.x)
-- Session bảo mật chạy provider trong job riêng đã xác minh (OpenCode 2.5.1: config ask-gate bắt buộc; Antigravity CLI 1.5.32, 1.6.0 và 1.6.1: prompt strict, deny rule, hook chặn tool và ghi nhận tool đã chạy; cả hai có HOME và state riêng, pin phiên bản, dọn dẹp)
+- Session bảo mật chạy provider trong job riêng đã xác minh (OpenCode 2.5.1: config ask-gate bắt buộc; Antigravity CLI 1.5.32, 1.6.0, 1.6.1 và 1.6.2: prompt strict, deny rule, hook chặn tool và ghi nhận tool đã chạy; cả hai có HOME và state riêng, pin phiên bản, dọn dẹp)
 - Permission engine theo thao tác và tài nguyên: giới hạn provider → profile → loại trừ bắt buộc → rule cho phép → callback của host; quyết định 1 lần/phiên/lâu dài do ứng dụng lưu
 - Chuẩn hóa đường dẫn trên Windows (traversal, symlink, junction, UNC, device path, ADS); file nhạy cảm (.env, key, kho credential) không thể mở bằng allowlist
 - Theo dõi tool theo call id, kiểm tra workspace và state của provider, sự kiện bảo mật có che secret
@@ -129,7 +129,7 @@ Chi tiết: [docs/skill-security.md](docs/skill-security.md).
 |---|---|---|---|
 | `opencode` | Implemented, security opt-in | Đã xác minh (2.5.1) | Mặc định model miễn phí, không tự chuyển sang trả phí |
 | `openai-codex` | Implemented, security opt-in | Không hỗ trợ | Chỉ ChatGPT login, không dùng API key |
-| `google-antigravity` | Implemented, security opt-in | Đã xác minh (agy 1.5.32, 1.6.0, 1.6.1) | Profile `standard` vẫn bị chặn trên Windows 10; agy 1.5.24 trở xuống bị từ chối |
+| `google-antigravity` | Implemented, security opt-in | Đã xác minh (agy 1.5.32, 1.6.0, 1.6.1, 1.6.2) | Profile `standard` vẫn bị chặn trên Windows 10; agy 1.5.24 trở xuống bị từ chối |
 | `anthropic-claude-code` | Policy blocked | Không hỗ trợ | Không khởi động |
 | `mock-acp` | Test và demo | Test double | Không phải model thật |
 
@@ -141,7 +141,7 @@ Dự án này không phải đối tác chính thức của các nhà cung cấp
 - Chất lượng port bằng AI mới chỉ được chạy với mock cố định. Hãy duyệt bản port thật trước khi kích hoạt.
 - Phát hiện yêu cầu runtime và injection là heuristic; bảo đảm cấu trúc đến từ registry capability và permission policy.
 - Nguồn remote hiện chỉ có GitHub. Filesystem store nguyên tử theo từng bản ghi nhưng không khóa giữa nhiều process.
-- Profile bảo mật là kiểm soát hợp tác, không cách ly mạng. Chỉ OpenCode 2.5.1 và Antigravity CLI 1.5.32, 1.6.0 và 1.6.1 được xác minh; kiểm thử bảo mật hiện mới trên Windows 10, Node.js 22.
+- Profile bảo mật là kiểm soát hợp tác, không cách ly mạng. Chỉ OpenCode 2.5.1 và Antigravity CLI 1.5.32, 1.6.0, 1.6.1 và 1.6.2 được xác minh; kiểm thử bảo mật hiện mới trên Windows 10, Node.js 22.
 
 ## Tài liệu
 
