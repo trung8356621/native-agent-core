@@ -56,6 +56,9 @@ function harnessAt(dir) {
   return fs.existsSync(exe) && fs.existsSync(path.join(dir, 'resources', 'app.asar')) ? { exe, cli } : null;
 }
 
+/** Folder of the last successful lookup: a registry query that fails on a busy machine is not an uninstall. */
+let lastFound = null;
+
 /** Installed copy from the per-user Windows uninstall entry (any folder the user chose). Read-only registry query. */
 function detectHarness({ configuredDir = '', platform = process.platform, run = execFile } = {}) {
   if (configuredDir) {
@@ -64,14 +67,24 @@ function detectHarness({ configuredDir = '', platform = process.platform, run = 
   }
   if (platform !== 'win32') return Promise.resolve({ available: false, reason: 'deepseek_harness_not_installed' });
   const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+  // `err.killed`: our own timeout ended the query. Any other answer (entry gone, folder gone) means not installed.
+  const missing = (err) => {
+    const at = err && err.killed && lastFound ? harnessAt(lastFound.dir) : null;
+    if (at) return { available: true, ...at, version: lastFound.version };
+    if (!(err && err.killed)) lastFound = null;
+    return { available: false, reason: 'deepseek_harness_not_installed' };
+  };
   return new Promise((resolve) => {
-    run(reg, ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall', '/s', '/f', 'DeepSeek Harness', '/d'], { windowsHide: true, timeout: 10000 }, (_err, stdout) => {
+    run(reg, ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall', '/s', '/f', 'DeepSeek Harness', '/d'], { windowsHide: true, timeout: 10000 }, (err, stdout) => {
       const key = (/^(HKEY_CURRENT_USER\\.+)$/m.exec(String(stdout || '')) || [])[1];
-      if (!key) { resolve({ available: false, reason: 'deepseek_harness_not_installed' }); return; }
-      run(reg, ['query', key.trim()], { windowsHide: true, timeout: 10000 }, (_e, out) => {
+      if (!key) { resolve(missing(err)); return; }
+      run(reg, ['query', key.trim()], { windowsHide: true, timeout: 10000 }, (e, out) => {
         const value = (name) => ((new RegExp(`^\\s+${name}\\s+REG_SZ\\s+(.+)$`, 'm').exec(String(out || '')) || [])[1] || '').trim();
-        const at = value('InstallLocation') ? harnessAt(value('InstallLocation')) : null;
-        resolve(at ? { available: true, ...at, version: value('DisplayVersion') || null } : { available: false, reason: 'deepseek_harness_not_installed' });
+        const dir = value('InstallLocation');
+        const at = dir ? harnessAt(dir) : null;
+        if (!at) { resolve(missing(e)); return; }
+        lastFound = { dir, version: value('DisplayVersion') || null };
+        resolve({ available: true, ...at, version: lastFound.version });
       });
     });
   });

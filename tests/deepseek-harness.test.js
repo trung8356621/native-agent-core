@@ -169,3 +169,22 @@ test('detection reads the install folder from the uninstall entry; the overlay d
   assert.deepEqual([d.available, d.version, path.dirname(d.exe)], [true, '0.3.0-rc.5', dir]);
   for (const id of DISABLED_PLUGINS) assert.ok(patchOverlay().includes(`- id: ${id}\n  disabled: true\n`));
 });
+
+test('a lookup that times out on a busy machine keeps the folder already found; a real answer replaces it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-busy-'));
+  fs.mkdirSync(path.join(dir, 'resources'));
+  for (const f of ['DeepSeek Harness.exe', 'resources/app.asar']) fs.writeFileSync(path.join(dir, f), '');
+  const found = (_f, args, _o, cb) => cb(null, args.includes('/s') ? 'HKEY_CURRENT_USER\\Software\\X\\dsh\r\n' : `    InstallLocation    REG_SZ    ${dir}\r\n    DisplayVersion    REG_SZ    0.4.0\r\n`);
+  const busy = (_f, _a, _o, cb) => cb(Object.assign(new Error('timeout'), { killed: true }), '');
+  const gone = (_f, _a, _o, cb) => cb(Object.assign(new Error('exit 1'), { code: 1, killed: false }), '');
+  const at = (run) => detectHarness({ platform: 'win32', run });
+  assert.equal((await at(gone)).available, false);
+  assert.equal((await at(busy)).available, false, 'never seen: a timeout proves nothing');
+  assert.equal((await at(found)).available, true);
+  const kept = await at(busy);
+  assert.equal(kept.available, true);
+  assert.equal(kept.version, '0.4.0');
+  assert.equal((await at(gone)).available, false, 'uninstalled');
+  assert.equal((await at(busy)).available, false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
