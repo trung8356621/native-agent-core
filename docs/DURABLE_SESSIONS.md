@@ -101,6 +101,9 @@ A `permission.request` event (`event.type === 'approval.required'`) carries `app
 - A turn waits for as long as the user takes, up to `timeoutMs`; pass a `timeoutMs` that leaves time to decide.
 - Rejecting a request can end the turn: Codex reports the turn as `cancelled`. Send a new prompt to continue.
 
+`tool.completed` carries the same `changes[]` (and `changesTruncated`) when the runtime reports a diff, so edits made
+without asking in `workspace-write` can be shown too.
+
 ## Final answer
 
 `run()` results and `message.completed` keep `text` (all messages joined) and add:

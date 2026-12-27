@@ -8,6 +8,7 @@ Durable sessions for hosts that keep native agent sessions open, see [docs/DURAB
 - `sessionStore`, `createJsonFileSessionStore()`, `createMemorySessionStore()`, `listSavedSessions()`, `restoreSession()`, `forgetSession()`.
 - `permissionMode` (`read-only`, `workspace-write`), `session.setPermissionMode()`, `describePermissionModes()`. Set and confirmed before every turn.
 - `approval` on permission requests: command, folder, paths, diffs and what is missing.
+- `tool.completed` carries `changes` (same shape as `approval.changes`) and `changesTruncated` when the runtime reports the diff, also for edits made without asking.
 - `finalText`, `finalSource`, `finalComplete` and `messages` on run results. `text` is unchanged. `message.delta` carries `messageId` when the runtime sends one.
 - `personalSkills: 'disabled'` and `describePersonalSkills()` (Codex; also turns off account plugins).
 - Behavior change: `createSession({ workspace })` is honored in the `standard` profile and must be an existing absolute folder. It was ignored before.

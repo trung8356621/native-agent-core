@@ -3,7 +3,7 @@
 const { EventEmitter } = require('node:events');
 const { loadSdk, SdkPeer, isRpcError } = require('./sdk-peer');
 const { decidePermission: defaultDecidePermission } = require('../permission/policy');
-const { ToolCallMemory, describeApproval } = require('../session/approval');
+const { ToolCallMemory, describeApproval, describeChanges, mergeToolCall } = require('../session/approval');
 
 const ACP_PROTOCOL_VERSION = 1;
 
@@ -350,17 +350,20 @@ class AcpConnection extends EventEmitter {
         this.trace({ event: 'tool_call', title: u.title, kind: u.kind, status: u.status });
         this.emitSession(sessionId, { type: 'tool.started', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, title: u.title, kind: u.kind || 'other', status: u.status || 'pending', request: requestSummary(u) });
         break;
-      case 'tool_call_update':
+      case 'tool_call_update': {
+        const known = mergeToolCall(s.toolCalls.get(u.toolCallId), u);
         s.toolCalls.record(u);
         if (u.status) this.trace({ event: 'tool_call_update', toolCallId: u.toolCallId || null, status: u.status });
         if (u.status === 'completed' || u.status === 'failed') {
           const done = { type: 'tool.completed', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, status: u.status, title: u.title || null };
           if (u.status === 'failed') done.failure = failureText(u);
+          else Object.assign(done, describeChanges(known));
           this.emitSession(sessionId, done);
         } else if (u.status) {
           this.emitSession(sessionId, { type: 'tool.updated', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, status: u.status, title: u.title || null });
         }
         break;
+      }
       case 'plan':
         this.emitSession(sessionId, { type: 'plan', entries: (u.entries || []).map((e) => ({ content: e.content, status: e.status })) });
         break;

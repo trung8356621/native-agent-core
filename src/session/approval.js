@@ -141,4 +141,10 @@ function describeApproval(params, announced = null) {
   };
 }
 
-module.exports = { ToolCallMemory, describeApproval, mergeToolCall, APPROVAL_LIMITS: LIMITS };
+/** File changes of a finished tool call, for changes the provider made without asking. Empty when it reports none. */
+function describeChanges(call) {
+  const { changes, truncated } = readChanges(call && call.content);
+  return changes.length ? { changes, changesTruncated: truncated } : {};
+}
+
+module.exports = { ToolCallMemory, describeChanges, describeApproval, mergeToolCall, APPROVAL_LIMITS: LIMITS };

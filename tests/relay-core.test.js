@@ -85,6 +85,8 @@ for (const proxy of [false, true]) {
     const s = setup(t);
     const agent = s.make({ proxy });
     const requests = answer(agent, true);
+    const completed = [];
+    agent.on('event', (e) => { if (e.event && e.event.type === 'tool.completed') completed.push(e.event); });
     const session = await agent.createSession({ workspace: s.folder('p') });
     const result = await session.run({ prompt: 'EDIT' });
     const a = requests[0].approval;
@@ -92,6 +94,8 @@ for (const proxy of [false, true]) {
     assert.deepEqual(a.changes.map((c) => [c.operation, c.oldText, c.newText, c.truncated]), [['update', 'old\n', 'new\n', false]]);
     assert.equal(a.changesStatus, 'complete');
     assert.equal(a.complete, true);
+    assert.equal(completed.length, 1);
+    assert.deepEqual([completed[0].changes, completed[0].changesTruncated], [a.changes, false]);
     assert.equal(fs.readFileSync(path.join(s.dir, 'p', 'a.txt'), 'utf8'), 'new\n');
     assert.equal(result.text, 'I will edit a file. Edited.');
     assert.equal(result.finalText, 'Edited.');
@@ -287,6 +291,8 @@ test('the mode changes between turns only and is lowered again on a plain resume
   const session = await agent.createSession({ workspace: s.folder('p') });
   await session.setPermissionMode('workspace-write');
   assert.match((await session.run({ prompt: 'hello' })).finalText, /mode=workspace-write/);
+  assert.equal(await session.setPermissionMode('read-only'), 'read-only');
+  await session.setPermissionMode('workspace-write');
   const running = session.run({ prompt: 'HANG' });
   await assert.rejects(session.setPermissionMode('read-only'), code('busy'));
   await session.cancel();
