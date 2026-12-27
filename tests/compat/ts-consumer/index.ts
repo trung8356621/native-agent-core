@@ -43,6 +43,11 @@ async function demo(): Promise<void> {
     const o: RunOutcome = classifyOutcome(err);
     console.log(o.status, o.code, RUN_OUTCOMES.includes('timeout'), BUDGET_LIMITATIONS.length);
   }
+  const saved = await agent.listSavedSessions();
+  const durable = await agent.createSession({ workspace: '/tmp/p', permissionMode: 'read-only', resumePolicy: 'strict', resumeSessionId: 'x' });
+  await durable.setPermissionMode('workspace-write');
+  const answer = await durable.run({ prompt: 'hello' });
+  console.log(saved[0]?.lastTurn?.status, durable.resume.status, answer.finalText ?? answer.text);
   const b: BudgetStatus = run.budgetStatus();
   console.log(b.tokens?.total ?? null, b.exceeded?.limit);
   await agent.shutdown();

@@ -3,6 +3,7 @@
 const { EventEmitter } = require('node:events');
 const { loadSdk, SdkPeer, isRpcError } = require('./sdk-peer');
 const { decidePermission: defaultDecidePermission } = require('../permission/policy');
+const { ToolCallMemory, describeApproval } = require('../session/approval');
 
 const ACP_PROTOCOL_VERSION = 1;
 
@@ -116,7 +117,7 @@ class AcpConnection extends EventEmitter {
     this.assertHttpMcp(mcpServers);
     try {
       const result = await this.peer.request('session/new', { cwd, mcpServers });
-      const s = this.trackSession(result.sessionId);
+      const s = this.trackSession(result.sessionId, cwd);
       s.configOptions = Array.isArray(result.configOptions) ? result.configOptions : [];
       s.modes = result.modes || null;
       return { sessionId: result.sessionId, configOptions: s.configOptions, modes: s.modes };
@@ -127,25 +128,27 @@ class AcpConnection extends EventEmitter {
 
   /**
    * Re-opens a stored provider session (resume preferred: no history replay).
+   * With `requireCwd`, a session that is already open in another folder is refused instead of being reused there.
    * @returns {Promise<{status: string, configOptions: Array, modes: object|null}>}
    */
-  async openSession({ sessionId, cwd, mcpServers }) {
+  async openSession({ sessionId, cwd, mcpServers, requireCwd = false }) {
     this.assertRunning();
     this.assertHttpMcp(mcpServers);
     if (this.sessions.has(sessionId)) {
       const s = this.sessions.get(sessionId);
+      if (requireCwd && s.cwd !== cwd) throw new ProviderError('workspace_unavailable', 'The provider session is open in another workspace.');
       return { status: 'active', configOptions: s.configOptions || [], modes: s.modes || null };
     }
     try {
       if (this.info.resume) {
         const result = await this.peer.request('session/resume', { sessionId, cwd, mcpServers }) || {};
-        const s = this.trackSession(sessionId);
+        const s = this.trackSession(sessionId, cwd);
         s.configOptions = Array.isArray(result.configOptions) ? result.configOptions : (s.configOptions || []);
         s.modes = result.modes || s.modes || null;
         return { status: 'resumed', configOptions: s.configOptions, modes: s.modes };
       }
       if (this.info.loadSession) {
-        const s = this.trackSession(sessionId);
+        const s = this.trackSession(sessionId, cwd);
         s.replaying = true;
         try {
           const result = await this.peer.request('session/load', { sessionId, cwd, mcpServers }) || {};
@@ -232,6 +235,7 @@ class AcpConnection extends EventEmitter {
     s.running = true;
     s.cancelled = false;
     s.seenReadCalls.clear();
+    s.toolCalls.clear();
     this.emitSession(sessionId, { type: 'run.started' });
     try {
       const result = await this.peer.request('session/prompt', { sessionId, prompt: blocks }, { timeoutMs: this.promptTimeoutMs });
@@ -306,8 +310,9 @@ class AcpConnection extends EventEmitter {
 
   // --- internals -------------------------------------------------------------------------------------
 
-  trackSession(sessionId) {
+  trackSession(sessionId, cwd = null) {
     const s = {
+      cwd, toolCalls: new ToolCallMemory(),
       running: false, cancelled: false, replaying: false,
       seenReadCalls: new Set(), preparedResources: new Set(),
       configOptions: [], modes: null,
@@ -335,16 +340,18 @@ class AcpConnection extends EventEmitter {
     const u = params.update || {};
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
-        if (u.content && u.content.type === 'text') this.emitSession(sessionId, { type: 'message.delta', text: u.content.text });
+        if (u.content && u.content.type === 'text') this.emitSession(sessionId, { type: 'message.delta', text: u.content.text, ...(typeof u.messageId === 'string' ? { messageId: u.messageId } : {}) });
         break;
       case 'agent_thought_chunk':
         this.emitSession(sessionId, { type: 'thinking' }); // reasoning text is never forwarded to the UI
         break;
       case 'tool_call':
+        s.toolCalls.record(u);
         this.trace({ event: 'tool_call', title: u.title, kind: u.kind, status: u.status });
         this.emitSession(sessionId, { type: 'tool.started', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, title: u.title, kind: u.kind || 'other', status: u.status || 'pending', request: requestSummary(u) });
         break;
       case 'tool_call_update':
+        s.toolCalls.record(u);
         if (u.status) this.trace({ event: 'tool_call_update', toolCallId: u.toolCallId || null, status: u.status });
         if (u.status === 'completed' || u.status === 'failed') {
           const done = { type: 'tool.completed', toolCallId: u.toolCallId, name: typeof u.name === 'string' ? u.name : null, status: u.status, title: u.title || null };
@@ -415,7 +422,11 @@ class AcpConnection extends EventEmitter {
         if (pending.timer.unref) pending.timer.unref();
       }
       this.pendingPermissions.set(requestKey, pending);
-      this.emitSession(params.sessionId, { type: 'approval.required', requestKey, toolCallId, tool, title, ...(secured ? { request: sanitizeRequest(params) } : {}) });
+      this.emitSession(params.sessionId, {
+        type: 'approval.required', requestKey, toolCallId, tool, title,
+        approval: describeApproval(params, session ? session.toolCalls.get(toolCallId) : null),
+        ...(secured ? { request: sanitizeRequest(params) } : {}),
+      });
     });
   }
 

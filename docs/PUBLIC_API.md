@@ -6,11 +6,14 @@ Main options: `appId`, `provider`, `workspace`, `runtimeDir`, `storage`, `creden
 
 0.2.0: `profile` (`standard` by default, `restricted`, `skill-porting`), `permissions` (a `PermissionEngine` or its options), `jobsDir`, `appTools`.
 
+0.3.0: `resumePolicy`, `sessionStore`, `personalSkills`, and per session `permissionMode` and `workspace` in the `standard` profile. See [DURABLE_SESSIONS.md](DURABLE_SESSIONS.md).
+
 ## Agent
 
 - `listProviders()`
 - `registerProvider(provider)`
 - `createSession({ providerId, resumeSessionId, profile, workspace, background })`
+- `listSavedSessions()`, `restoreSession(id)`, `forgetSession(id)`, `describePermissionModes(providerId)`, `describePersonalSkills(providerId)` (0.3.0)
 - `describeSecurity({ providerId, profile })`: security description without verification
 - `verifySecurity({ providerId, profile, workspace })`: verification in a throwaway job; never throws
 - `verifyIsolation({ providerId })`: compatibility wrapper for `verifySecurity({ profile: 'skill-porting' })`
@@ -21,6 +24,7 @@ Main options: `appId`, `provider`, `workspace`, `runtimeDir`, `storage`, `creden
 - `run({ prompt, onEvent, signal, model, timeoutMs })`; secured sessions return `security` (`trusted`, `calls`, `violations`, `filesystem`, `state`) or throw `security_violation`
 - `cancel()`
 - `resolvePermission(requestKey, allow)` (`standard` profile)
+- `setPermissionMode(mode)`, `workspace`, `permissionMode`, `resume`, `providerSessionId` (0.3.0)
 - `security`: machine-readable profile, provider version, enforcement, verification, `osIsolation: false`, capabilities, limitations
 - `close()`
 

@@ -5,6 +5,7 @@ const EVENT_TYPES = Object.freeze([
   'tool.started', 'tool.completed', 'permission.request', 'usage.updated',
   'turn.completed', 'turn.failed', 'turn.cancelled', 'session.closed',
   'turn.outcome', 'budget.exceeded',
+  'session.resume_failed', 'session.permission_mode_changed', 'session.save_failed',
 ]);
 
 /** Maps the extracted ACP event names onto the public contract without dropping the original type. */

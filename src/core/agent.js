@@ -20,13 +20,21 @@ const { snapshotTree, diffSnapshots } = require('../security/snapshot');
 const { securityEvent } = require('../security/events');
 const { createProviderAuth } = require('../auth/manager');
 const { buildBuiltinAuthAdapters } = require('../auth');
-const { codeOf } = require('../auth/errors');
+const { codeOf, NativeAgentError } = require('../auth/errors');
+const { ResponseCollector } = require('../session/response');
+const { PERMISSION_MODES, modeOption, optionValues, currentMode } = require('../session/permission-modes');
 const { BudgetTracker, normalizeBudget, normalizeRunId, classifyOutcome } = require('./run-control');
 
 const SESSION_STATES = Object.freeze([
   'created', 'initializing', 'ready', 'running', 'waiting_permission',
   'completed', 'cancelled', 'failed', 'closed',
 ]);
+
+/**
+ * What createSession does when the provider cannot reopen `resumeSessionId`. 'fallback' keeps the behavior of
+ * earlier releases (a new provider session), reported by `session.resume` and `session.resume_failed`.
+ */
+const RESUME_POLICIES = Object.freeze(['strict', 'fallback']);
 
 /**
  * Public runtime. Product policy, prompts and MCP definitions stay with the consumer.
@@ -69,8 +77,19 @@ class NativeAgent extends EventEmitter {
     for (const provider of [...builtins, ...(options.providers || [])]) this.registerProvider(provider);
     if (options.provider) this.defaultProviderId = typeof options.provider === 'string' ? options.provider : options.provider.id;
     this.runtimes = new Map();
+    this.runtimeStarts = new Map();
     this.sessions = new Map();
     this.closed = false;
+    this.resumePolicy = resumePolicyOf(options.resumePolicy === undefined ? 'fallback' : options.resumePolicy);
+    this.personalSkills = options.personalSkills === undefined ? 'provider-default' : options.personalSkills;
+    if (!['provider-default', 'disabled'].includes(this.personalSkills)) {
+      throw new NativeAgentError('invalid_config', "personalSkills must be 'provider-default' or 'disabled'.");
+    }
+    // Durable session identities. Without a store, session records end with the session (earlier behavior).
+    this.sessionStore = options.sessionStore || null;
+    if (this.sessionStore && !['get', 'save', 'delete', 'list'].every((m) => typeof this.sessionStore[m] === 'function')) {
+      throw new NativeAgentError('invalid_config', 'sessionStore needs get, save, delete and list.');
+    }
     // Execution profile for new sessions (standard = 0.1.x behavior) and the application permission engine.
     this.profile = getProfile(options.profile || 'standard').id;
     this.jobsDir = options.jobsDir ? path.resolve(options.jobsDir) : null;
@@ -233,13 +252,78 @@ class NativeAgent extends EventEmitter {
    * @param {string} [opts.providerId]
    * @param {string} [opts.resumeSessionId] standard profile only
    * @param {'standard'|'restricted'|'skill-porting'} [opts.profile] defaults to the agent profile
-   * @param {string} [opts.workspace] restricted profile: directory the provider works in (default: agent workspace)
+   * @param {'strict'|'fallback'} [opts.resumePolicy] 'strict' throws `resume_failed` instead of opening a new session
+   * @param {string} [opts.workspace] existing directory the session works in (default: agent workspace)
+   * @param {'read-only'|'workspace-write'} [opts.permissionMode] standard profile; refused when it cannot be confirmed
    * @param {boolean} [opts.background] unknown permission requests are rejected without asking
    * @param {string} [opts.externalRunId] host run id copied onto events, audit events and outcomes
    * @param {object} [opts.budget] optional limits for all turns of the session (see BUDGET_KEYS)
    */
-  async createSession({ providerId = this.defaultProviderId, resumeSessionId = null, profile = this.profile, workspace = null, background = false, externalRunId = null, budget = null } = {}) {
+  async createSession(options = {}) {
+    return this.openAgentSession(options, null);
+  }
+
+  /** Session records of this application, newest first. Needs `sessionStore`. */
+  async listSavedSessions() {
+    const records = await this.requireSessionStore().list({ appId: this.appId });
+    return records.filter((r) => r.appId === this.appId)
+      .map((r) => describeRecord(r, this.sessions.has(r.id)))
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  }
+
+  /**
+   * Reopen a saved session with its own id, provider, workspace and permission mode. Always strict: when the
+   * provider cannot reopen it this throws, creates nothing, and keeps the record.
+   */
+  async restoreSession(id, { background = false, externalRunId = null, budget = null } = {}) {
     this.assertOpen();
+    const record = await this.savedRecord(id);
+    const live = this.sessions.get(record.id);
+    if (live && !live.providerExited) throw tagged('busy', 'This session is already open.');
+    if (live) await live.close();
+    return this.openAgentSession({
+      providerId: record.providerId, resumeSessionId: record.providerSessionId, resumePolicy: 'strict', profile: 'standard',
+      workspace: record.workspace, permissionMode: record.permissionMode, background, externalRunId, budget,
+    }, record);
+  }
+
+  /** Delete a saved session record. The provider's own history is not touched. */
+  async forgetSession(id) {
+    const record = await this.savedRecord(id);
+    if (this.sessions.has(record.id)) throw tagged('busy', 'Close the session before forgetting it.');
+    return (await this.sessionStore.delete(record.id)) !== false;
+  }
+
+  requireSessionStore() {
+    if (!this.sessionStore) throw tagged('unsupported', 'No sessionStore is configured.');
+    return this.sessionStore;
+  }
+
+  async savedRecord(id) {
+    const record = await this.requireSessionStore().get(String(id || ''));
+    if (!record || record.appId !== this.appId) throw new NativeAgentError('session_not_found', 'No saved session has this id.');
+    return record;
+  }
+
+  /** Permission modes a provider supports in the standard profile, and what they do not guarantee. */
+  describePermissionModes(providerId = this.defaultProviderId) {
+    const spec = this.requireProvider(providerId).permissionModes;
+    return { provider: providerId, modes: spec ? Object.keys(spec.modes) : [], osIsolation: false, limitations: spec ? [...(spec.limitations || [])] : [] };
+  }
+
+  /** Whether this agent hides the user's own skills from a provider, and what that does not cover. */
+  describePersonalSkills(providerId = this.defaultProviderId) {
+    const provider = this.requireProvider(providerId);
+    const supported = typeof provider.disablePersonalSkills === 'function';
+    return { provider: providerId, policy: this.personalSkills, canDisable: supported ? true : 'unknown', limitations: [...((provider.personalSkills || {}).limitations || [])] };
+  }
+
+  async openAgentSession({
+    providerId = this.defaultProviderId, resumeSessionId = null, resumePolicy = this.resumePolicy, profile = this.profile, workspace = null,
+    permissionMode = null, background = false, externalRunId = null, budget = null,
+  }, record) {
+    this.assertOpen();
+    resumePolicyOf(resumePolicy);
     const runId = normalizeRunId(externalRunId);
     const limits = normalizeBudget(budget);
     const provider = this.requireProvider(providerId);
@@ -262,10 +346,26 @@ class NativeAgent extends EventEmitter {
       if (resumeSessionId) throw tagged('unsupported', 'Secured sessions cannot resume provider sessions.');
       if (prof.id === 'skill-porting' && this.mcp.list().length) throw tagged('security_blocked', 'The skill-porting profile does not allow MCP servers.');
     }
-    const session = new AgentSession(this, provider, { resumeSessionId, profile: prof.id, workspace, background, externalRunId: runId, budget: limits });
+    if (permissionMode !== null) requirePermissionMode(provider, prof, permissionMode);
+    const folder = prof.secured || !workspace ? workspace : existingDirectory(workspace);
+    if (resumeSessionId && resumePolicy === 'strict') {
+      for (const other of this.sessions.values()) {
+        if (other.provider.id === provider.id && other.providerSessionId === resumeSessionId && !other.providerExited) {
+          throw tagged('busy', 'This provider session is already open.');
+        }
+      }
+    }
+    const session = new AgentSession(this, provider, {
+      resumeSessionId, resumePolicy, profile: prof.id, workspace: folder, permissionMode, background, externalRunId: runId, budget: limits, record,
+    });
     this.sessions.set(session.id, session);
     this.publish(session, 'session.created', { state: session.state });
-    await session.initialize();
+    try {
+      await session.initialize();
+    } catch (err) {
+      session.abandon();
+      throw err;
+    }
     return session;
   }
 
@@ -282,7 +382,16 @@ class NativeAgent extends EventEmitter {
     this.removeAllListeners();
   }
 
-  async runtimeFor(provider) {
+  /** One runtime process per provider, also when several sessions open at the same time. */
+  runtimeFor(provider) {
+    const starting = this.runtimeStarts.get(provider.id);
+    if (starting) return starting;
+    const start = this.startRuntime(provider).finally(() => this.runtimeStarts.delete(provider.id));
+    this.runtimeStarts.set(provider.id, start);
+    return start;
+  }
+
+  async startRuntime(provider) {
     const existing = this.runtimes.get(provider.id);
     if (existing && existing.conn.running) return existing.conn;
     if (existing) {
@@ -291,10 +400,23 @@ class NativeAgent extends EventEmitter {
     }
     const detected = provider.detect ? await provider.detect() : { available: true };
     if (detected && detected.available === false) throw tagged('not_installed', 'Native runtime is not installed.');
-    const conn = provider.connect(detected, () => serializePolicy(typeof this.permissionPolicy === 'function' ? this.permissionPolicy() : this.permissionPolicy));
-    conn.on('exit', () => this.runtimes.delete(provider.id));
+    let extra;
+    if (this.personalSkills === 'disabled') {
+      if (typeof provider.disablePersonalSkills !== 'function') {
+        throw new NativeAgentError('isolation_unavailable', `Provider ${provider.id} has no verified way to disable personal skills.`);
+      }
+      extra = await provider.disablePersonalSkills(detected);
+      this.assertOpen();
+    }
+    const conn = provider.connect(detected, () => serializePolicy(typeof this.permissionPolicy === 'function' ? this.permissionPolicy() : this.permissionPolicy), extra);
+    // A late exit of a replaced process must not unregister its successor.
+    conn.on('exit', () => { if (this.runtimes.get(provider.id)?.conn === conn) this.runtimes.delete(provider.id); });
     this.runtimes.set(provider.id, { conn, detected });
     await conn.start();
+    if (this.closed) {
+      conn.stop();
+      throw tagged('offline', 'Agent is shut down.');
+    }
     return conn;
   }
 
@@ -327,11 +449,15 @@ class NativeAgent extends EventEmitter {
 }
 
 class AgentSession extends EventEmitter {
-  constructor(agent, provider, { resumeSessionId = null, profile = 'standard', workspace = null, background = false, externalRunId = null, budget = null } = {}) {
+  constructor(agent, provider, {
+    resumeSessionId = null, resumePolicy = 'fallback', profile = 'standard', workspace = null, permissionMode = null, background = false,
+    externalRunId = null, budget = null, record = null,
+  } = {}) {
     super();
     this.agent = agent;
     this.provider = provider;
-    this.id = crypto.randomUUID();
+    this.id = record ? record.id : crypto.randomUUID();
+    this.record = record;
     this.providerSessionId = resumeSessionId;
     this.state = 'created';
     this.turnId = null;
@@ -353,6 +479,18 @@ class AgentSession extends EventEmitter {
     this.turnCtl = null;
     this.providerExited = false;
     this.approvalCalls = new Map();
+    this.resumePolicy = resumePolicy;
+    /** How this session started: `{ requested, status: 'new'|'resumed'|'replaced', reason }`. */
+    this.resume = { requested: Boolean(resumeSessionId), status: 'new', reason: null };
+    this.permissionMode = permissionMode;
+    this.changingMode = false;
+    this.preparing = false;
+  }
+
+  /** Folder this session works in. */
+  get workspace() {
+    if (this.secured) return this.cwd || null;
+    return this.requestedWorkspace || this.agent.workspace;
   }
 
   /** The externalRunId of the running turn, or the session's default. */
@@ -471,25 +609,117 @@ class AgentSession extends EventEmitter {
     if (mcpServers.some((s) => s.type === 'http') && this.conn.info && this.conn.info.mcpHttp === false) {
       throw tagged('unsupported', 'Provider does not support HTTP MCP.');
     }
-    if (this.providerSessionId && typeof this.conn.openSession === 'function') {
-      try {
-        await this.conn.openSession({ sessionId: this.providerSessionId, cwd: this.agent.workspace, mcpServers });
-      } catch (err) {
-        if (err.kind === 'auth_required' || err.kind === 'offline') throw err;
-        this.providerSessionId = null;
-      }
-    }
+    if (this.providerSessionId) await this.reopen(mcpServers);
     if (!this.providerSessionId) {
-      const created = await this.conn.newSession({ cwd: this.agent.workspace, mcpServers });
+      const created = await this.conn.newSession({ cwd: this.workspace, mcpServers });
       this.providerSessionId = typeof created === 'string' ? created : created.sessionId;
       this.configOptions = created && created.configOptions ? created.configOptions : [];
     }
+    // A runtime may restore the permissions a session had before. Without an explicit mode it goes back to the default.
+    const modes = this.provider.permissionModes;
+    if (!this.permissionMode && modes && this.resume.status === 'resumed' && modeOption(modes, this.configOptions)) this.permissionMode = modes.defaultMode;
+    if (this.permissionMode) await this.applyPermissionMode(this.permissionMode);
     this.bind();
     this.state = 'ready';
     this.agent.storage.sessions && this.agent.storage.sessions.save({
       id: this.id, providerId: this.provider.id, providerSessionId: this.providerSessionId, state: this.state,
     });
-    this.agent.publish(this, 'session.ready', { state: this.state, providerSessionId: this.providerSessionId });
+    await this.saveRecord();
+    this.agent.publish(this, 'session.ready', {
+      state: this.state, providerSessionId: this.providerSessionId, resume: { ...this.resume }, workspace: this.workspace, permissionMode: this.permissionMode,
+    });
+  }
+
+  /**
+   * Reopen the requested provider session. A failure is never silent: 'strict' throws, 'fallback' clears the id so
+   * that a new session is opened, marks it 'replaced' and publishes `session.resume_failed`.
+   */
+  async reopen(mcpServers) {
+    const strict = this.resumePolicy === 'strict';
+    try {
+      if (typeof this.conn.openSession !== 'function') throw tagged('unsupported', 'Provider cannot reopen sessions.');
+      const opened = await this.conn.openSession({ sessionId: this.providerSessionId, cwd: this.workspace, mcpServers, ...(strict ? { requireCwd: true } : {}) });
+      if (opened && Array.isArray(opened.configOptions)) this.configOptions = opened.configOptions;
+      this.resume.status = 'resumed';
+    } catch (err) {
+      if (err.kind === 'auth_required' || err.kind === 'offline') throw err;
+      const reason = err.kind || 'provider_error';
+      this.agent.publish(this, 'session.resume_failed', { reason, message: defaultRedact(err.message || String(err)), policy: this.resumePolicy });
+      if (strict) {
+        throw new NativeAgentError('resume_failed', `The provider session could not be reopened: ${defaultRedact(err.message || String(err))}`, {
+          details: { reason, neverPrompted: this.record ? this.record.lastTurn === null : null }, cause: err,
+        });
+      }
+      this.resume = { requested: true, status: 'replaced', reason };
+      this.providerSessionId = null;
+    }
+  }
+
+  /** Change the permission mode between turns. The new mode is confirmed by the provider before this resolves. */
+  async setPermissionMode(mode) {
+    if (this.closing || this.state !== 'ready') throw tagged('busy', 'The permission mode can change only while the session is ready.');
+    requirePermissionMode(this.provider, getProfile(this.profile), mode);
+    this.state = 'initializing';
+    try {
+      await this.applyPermissionMode(mode);
+      this.permissionMode = mode;
+      await this.saveRecord();
+    } finally {
+      if (!this.closing) this.state = 'ready';
+    }
+    return mode;
+  }
+
+  /** Sets the provider's mode and reads it back. Fails closed when the provider does not confirm it. */
+  async applyPermissionMode(mode) {
+    const spec = this.provider.permissionModes;
+    const wanted = spec.modes[mode];
+    this.changingMode = true;
+    try {
+      let options = await this.conn.sessionConfigOptions(this.providerSessionId);
+      const option = modeOption(spec, options);
+      if (!option || !optionValues(option).includes(wanted)) {
+        throw new NativeAgentError('permission_mode_unavailable', `The provider does not offer the ${mode} mode for this session.`);
+      }
+      if (option.currentValue !== wanted) options = await this.conn.setConfigOption(this.providerSessionId, spec.configId, wanted);
+      if (currentMode(spec, options) !== mode) {
+        throw new NativeAgentError('permission_mode_unavailable', `The provider did not confirm the ${mode} mode.`);
+      }
+    } finally {
+      this.changingMode = false;
+    }
+  }
+
+  /** The provider left the requested mode by itself: stop the turn instead of continuing with other permissions. */
+  checkModeUpdate(event) {
+    if (event.type !== 'config.updated' || !this.permissionMode || this.changingMode) return;
+    const actual = currentMode(this.provider.permissionModes, event.configOptions);
+    if (actual === this.permissionMode) return;
+    this.agent.publish(this, 'session.permission_mode_changed', { expected: this.permissionMode, actual });
+    if (this.running) this.cancel();
+  }
+
+  /** Identity of this session for `sessionStore`. No prompt, answer, tool input or credential is stored. */
+  async saveRecord(patch = {}) {
+    const store = this.agent.sessionStore;
+    if (!store || this.secured) return;
+    const now = new Date().toISOString();
+    const previous = this.record || { createdAt: now, lastTurn: null };
+    const next = {
+      ...previous,
+      id: this.id, appId: this.agent.appId, providerId: this.provider.id, providerSessionId: this.providerSessionId,
+      workspace: this.workspace, permissionMode: this.permissionMode, updatedAt: now, ...patch,
+    };
+    await store.save(next);
+    this.record = next;
+  }
+
+  /** Drop a session that never became ready. */
+  abandon() {
+    this.state = 'failed';
+    if (this.conn && this.onProviderEvent) this.conn.off('session-event', this.onProviderEvent);
+    if (this.conn && this.onConnExit) this.conn.off('exit', this.onConnExit);
+    this.agent.sessions.delete(this.id);
   }
 
   bind() {
@@ -501,6 +731,7 @@ class AgentSession extends EventEmitter {
         if (this.running && !this.turnGuard?.halted) this.cancel();
         return;
       }
+      if (this.permissionMode) this.checkModeUpdate(event);
       if (this.trackRun(event) === false) return;
       if (this.secured && this.onSecuredEvent(event) === false) return;
       const mapped = normalizeProviderEvent(event);
@@ -832,8 +1063,12 @@ class AgentSession extends EventEmitter {
     this.budget.turnStarted();
     if (this.turnCtl) this.turnCtl.turnId = this.turnId;
     const chunks = [];
+    const response = new ResponseCollector();
+    let turnStatus = 'failed';
+    let recorded = false;
     const forward = (event) => {
       if (event.sessionId !== this.id) return;
+      response.onEvent(event.event);
       if (event.type === 'message.delta' && event.event && event.event.text) chunks.push(event.event.text);
       if (typeof onEvent === 'function') onEvent(event);
     };
@@ -845,6 +1080,19 @@ class AgentSession extends EventEmitter {
     }
     let timer = null;
     try {
+      this.preparing = true;
+      try {
+        // The prompt is sent only after its start is on record, so an interrupted turn is visible after a crash.
+        if (this.agent.sessionStore) {
+          await this.saveRecord({ lastTurn: { turnId: this.turnId, status: 'running', startedAt: new Date().toISOString(), endedAt: null } });
+          recorded = true;
+        }
+        if (this.permissionMode) await this.applyPermissionMode(this.permissionMode);
+      } finally {
+        this.preparing = false;
+      }
+      // The provider knows nothing of this turn yet, so a cancellation made meanwhile is honored here.
+      if (this.closing || (this.turnCtl && this.turnCtl.cancelReason) || (signal && signal.aborted)) throw tagged('cancelled', 'Turn cancelled.');
       const promptPromise = this.conn.prompt(this.providerSessionId, text);
       const result = timeoutMs > 0
         ? await Promise.race([promptPromise, new Promise((_, reject) => {
@@ -855,11 +1103,14 @@ class AgentSession extends EventEmitter {
       const output = chunks.join('');
       if (result === 'cancelled' || this.turnGuard?.halted || this.closing) {
         this.state = 'cancelled';
-        return { status: 'cancelled', text: output, turnId: this.turnId };
+        turnStatus = 'cancelled';
+        return { status: 'cancelled', text: output, turnId: this.turnId, ...response.finish({ status: 'cancelled' }) };
       }
       this.state = 'completed';
-      this.agent.publish(this, 'message.completed', { text: output });
-      return { status: 'completed', text: output, turnId: this.turnId, stopReason: result };
+      turnStatus = 'completed';
+      const final = response.finish({ status: 'completed', stopReason: result });
+      this.agent.publish(this, 'message.completed', { text: output, finalText: final.finalText, finalSource: final.finalSource, finalComplete: final.finalComplete });
+      return { status: 'completed', text: output, turnId: this.turnId, stopReason: result, ...final };
     } catch (err) {
       if (err && err.kind === 'timeout') {
         try { this.cancel(); } catch { /* already stopping */ }
@@ -867,12 +1118,20 @@ class AgentSession extends EventEmitter {
       const cancelled = err && (err.kind === 'cancelled' || (signal && signal.aborted));
       this.state = cancelled ? 'cancelled' : 'failed';
       this.agent.publish(this, cancelled ? 'turn.cancelled' : 'turn.failed', { error: { kind: err.kind || 'provider_error', message: defaultRedact(err.message || String(err)) } });
-      if (cancelled) return { status: 'cancelled', text: chunks.join(''), turnId: this.turnId };
+      if (cancelled) {
+        turnStatus = 'cancelled';
+        return { status: 'cancelled', text: chunks.join(''), turnId: this.turnId, ...response.finish({ status: 'cancelled' }) };
+      }
       throw err;
     } finally {
       if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
       this.agent.off('event', forward);
+      if (recorded && this.record) {
+        const lastTurn = { ...this.record.lastTurn, status: turnStatus, endedAt: new Date().toISOString() };
+        // The answer already exists: a store failure is reported, not turned into a failed turn.
+        try { await this.saveRecord({ lastTurn }); } catch (err) { this.agent.publish(this, 'session.save_failed', { message: defaultRedact(err.message || String(err)) }); }
+      }
       this.running = false;
       if (this.closing) this.state = 'closed';
       else if (this.state === 'running' || this.state === 'waiting_permission') this.state = 'ready';
@@ -886,6 +1145,7 @@ class AgentSession extends EventEmitter {
       this.turnGuard.halted = true;
       this.turnGuard.abort.abort();
     }
+    if (this.preparing) return true;
     if (!this.conn || !this.providerSessionId) return false;
     return this.conn.cancel(this.providerSessionId);
   }
@@ -918,6 +1178,36 @@ class AgentSession extends EventEmitter {
   }
 }
 
+function resumePolicyOf(value) {
+  if (!RESUME_POLICIES.includes(value)) throw new NativeAgentError('invalid_config', `resumePolicy must be one of: ${RESUME_POLICIES.join(', ')}.`);
+  return value;
+}
+
+/** A session never creates or guesses the user's folder. */
+function existingDirectory(workspace) {
+  if (typeof workspace !== 'string' || !path.isAbsolute(workspace)) throw new NativeAgentError('invalid_config', 'The session workspace must be an absolute path.');
+  const folder = path.resolve(workspace);
+  let isDirectory = false;
+  try { isDirectory = fs.statSync(folder).isDirectory(); } catch { /* reported below */ }
+  if (!isDirectory) throw new NativeAgentError('workspace_unavailable', 'The session workspace does not exist or is not a directory.');
+  return folder;
+}
+
+function requirePermissionMode(provider, profile, mode) {
+  if (!PERMISSION_MODES.includes(mode)) throw new NativeAgentError('invalid_config', `permissionMode must be one of: ${PERMISSION_MODES.join(', ')}.`);
+  if (profile.secured) throw tagged('unsupported', 'Secured profiles define their own permissions.');
+  if (!provider.permissionModes || !provider.permissionModes.modes[mode]) {
+    throw new NativeAgentError('permission_mode_unavailable', `Provider ${provider.id} has no ${mode} mode.`);
+  }
+}
+
+/** A turn still 'running' in the record of a session that is not open was cut off by a crash or exit. */
+function describeRecord(record, open) {
+  const lastTurn = record.lastTurn && { ...record.lastTurn };
+  if (lastTurn && lastTurn.status === 'running' && !open) lastTurn.status = 'interrupted';
+  return { ...record, lastTurn, open };
+}
+
 function samePath(a, b) {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
@@ -936,4 +1226,4 @@ function tagged(kind, message) {
   return err;
 }
 
-module.exports = { createAgent, NativeAgent, AgentSession, SESSION_STATES };
+module.exports = { createAgent, NativeAgent, AgentSession, SESSION_STATES, RESUME_POLICIES };

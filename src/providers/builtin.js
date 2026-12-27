@@ -81,6 +81,21 @@ const CODEX_SECURITY = Object.freeze({
   },
 });
 
+const { NativeAgentError } = require('../auth/errors');
+const { CODEX_PERSONAL_SKILLS, personalSkillRules, withSkillRules } = require('./codex-skills');
+
+/** Modes of codex-acp a host may request. `agent` (reviews its own requests) and `agent-full-access` (no sandbox) are left out. */
+const CODEX_PERMISSION_MODES = Object.freeze({
+  configId: 'mode',
+  modes: Object.freeze({ 'read-only': 'read-only', 'workspace-write': 'workspace-write' }),
+  defaultMode: 'read-only',
+  limitations: Object.freeze([
+    'The mode is enforced by Codex, not by this library. It is not an isolation guarantee for the operating system.',
+    'workspace-write runs commands and edits files inside the workspace without a permission request.',
+    'An approved command runs with the rights Codex gives it; this library does not check what the command does.',
+  ]),
+});
+
 const OPENCODE_SECURITY = Object.freeze({
   verifiedPlatforms: [],
   findings: {
@@ -211,6 +226,8 @@ function buildBuiltinProviders({
     preferInteractiveAuth: true,
     taskInputs: 'embedded',
     authLabel: 'ChatGPT',
+    permissionModes: CODEX_PERMISSION_MODES,
+    personalSkills: CODEX_PERSONAL_SKILLS,
     capabilities: { ...unknownCapability(), streaming: true, cancellation: true, sessionResume: 'unknown', toolCalls: true, mcp: true, mcpTransports: ['http'], files: 'unknown', images: 'unknown' },
     terminalAuth(detected) {
       const codexHome = ensureDir(path.join(runtimeDir, 'codex-profile'));
@@ -240,7 +257,15 @@ function buildBuiltinProviders({
       if (gate) return { ...gate, version: d.version, installed: true };
       return { status: STATUS.INSTALLED, version: d.version, installed: true };
     },
-    connect(detected, policy) {
+    /** Runtime options that hide the user's own skills. Throws when that cannot be confirmed. */
+    async disablePersonalSkills(detected) {
+      const command = codexLoginBinary(detected);
+      if (!command) throw new NativeAgentError('not_installed', 'Codex CLI was not found.');
+      const cwd = ensureDir(path.join(runtimeDir, 'codex-home'));
+      const skillRules = await personalSkillRules({ command, cwd, env: { ...filteredEnv(), CODEX_HOME: ensureDir(path.join(runtimeDir, 'codex-profile')) } });
+      return { skillRules };
+    },
+    connect(detected, policy, { skillRules = [] } = {}) {
       const cwd = path.join(runtimeDir, 'codex-home');
       const logs = path.join(runtimeDir, 'codex-logs');
       fs.mkdirSync(cwd, { recursive: true });
@@ -253,6 +278,7 @@ function buildBuiltinProviders({
         CODEX_HOME: ensureDir(path.join(runtimeDir, 'codex-profile')),
       };
       if (detected.codex) envOut.CODEX_PATH = detected.codex;
+      if (skillRules.length) envOut.CODEX_CONFIG = withSkillRules(envOut.CODEX_CONFIG, skillRules);
       delete envOut.CODEX_API_KEY;
       delete envOut.OPENAI_API_KEY;
       delete envOut.DEFAULT_AUTH_REQUEST;
@@ -391,6 +417,6 @@ function readPkgVersion(name) {
 }
 
 module.exports = {
-  buildBuiltinProviders, codexLoginBinary, CLIENT_INFO, AGY_SECURITY, CODEX_SECURITY, OPENCODE_SECURITY,
+  buildBuiltinProviders, codexLoginBinary, CLIENT_INFO, AGY_SECURITY, CODEX_SECURITY, CODEX_PERMISSION_MODES, OPENCODE_SECURITY,
   CODEX_CHATGPT_AUTH, OPENCODE_LOGIN_AUTH, OPENCODE_FREE_DATA_WARNING, onPath, unknownCapability,
 };

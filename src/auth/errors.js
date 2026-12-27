@@ -34,6 +34,12 @@ const ERROR_CODES = Object.freeze({
   PROVIDER_ERROR: 'provider_error',
   BUDGET_EXCEEDED: 'budget_exceeded',
   PROVIDER_DISCONNECTED: 'provider_disconnected',
+  RESUME_FAILED: 'resume_failed',
+  SESSION_NOT_FOUND: 'session_not_found',
+  WORKSPACE_UNAVAILABLE: 'workspace_unavailable',
+  PERMISSION_MODE_UNAVAILABLE: 'permission_mode_unavailable',
+  STORAGE_ERROR: 'storage_error',
+  ISOLATION_UNAVAILABLE: 'isolation_unavailable',
 });
 
 /** What a host should offer the user next. */
@@ -65,6 +71,12 @@ const ACTIONS = Object.freeze({
   provider_error: 'retry',
   budget_exceeded: 'none',
   provider_disconnected: 'retry',
+  resume_failed: 'choose_new_session',
+  session_not_found: 'choose_new_session',
+  workspace_unavailable: 'fix_config',
+  permission_mode_unavailable: 'fix_config',
+  storage_error: 'fix_config',
+  isolation_unavailable: 'fix_config',
 });
 
 const RETRYABLE = new Set(['offline', 'timeout', 'rate_limited', 'busy', 'provider_error', 'invalid_structured_output', 'login_in_progress', 'provider_disconnected']);

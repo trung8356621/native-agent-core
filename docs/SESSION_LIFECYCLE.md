@@ -9,4 +9,6 @@
 7. `close` gỡ listener.
 8. `shutdown` hủy session còn mở và dừng runtime.
 
+Resume nghiêm ngặt, lưu phiên và khôi phục sau khi khởi động lại: [DURABLE_SESSIONS.md](DURABLE_SESSIONS.md).
+
 Core không tự retry một turn. Retry là hành động tường minh của consumer.

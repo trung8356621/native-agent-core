@@ -65,6 +65,14 @@ export interface RunResult {
   security?: TurnSecurity;
   stopReason?: string;
   outcome: RunOutcome;
+  /** The last message of a completed turn. Null when the turn did not complete or ended with a tool call. */
+  finalText?: string | null;
+  /** How the final message was found; 'undivided' may still contain commentary. */
+  finalSource?: 'last_message' | 'after_last_tool' | 'undivided' | null;
+  /** False when the provider stopped early (for example at a token limit). */
+  finalComplete?: boolean;
+  /** Every message of the turn. `text` stays the concatenation of all of them. */
+  messages?: Array<{ id: string | null; text: string; role: 'final' | 'intermediate' }>;
   /** Present when the session has a budget. */
   budget?: BudgetStatus;
 }
@@ -81,6 +89,12 @@ export interface CreateAgentOptions {
   workspace?: string;
   runtimeDir?: string;
   storage?: unknown;
+  /** Durable session identities; enables listSavedSessions, restoreSession and forgetSession. */
+  sessionStore?: SessionStore;
+  /** Default 'fallback' (earlier behavior, now reported). Use 'strict' to never open a new session on a failed resume. */
+  resumePolicy?: ResumePolicy;
+  /** 'disabled' hides the skills in the user's own folders from standard sessions, or refuses to start. */
+  personalSkills?: 'provider-default' | 'disabled';
   credentials?: { get(name: string): string | null };
   permissionPolicy?: unknown;
   mcpServers?: unknown[];
@@ -96,6 +110,76 @@ export interface CreateAgentOptions {
   permissions?: PermissionEngine | Omit<PermissionEngineOptions, 'appId'>;
   /** Application tool names → capability ids (operation `app`). */
   appTools?: Record<string, string>;
+}
+
+export type ResumePolicy = 'strict' | 'fallback';
+export type PermissionMode = 'read-only' | 'workspace-write';
+export const RESUME_POLICIES: readonly ResumePolicy[];
+export const PERMISSION_MODES: readonly PermissionMode[];
+
+export interface SessionResume {
+  requested: boolean;
+  /** 'replaced': the requested session could not be reopened and a NEW one without its context was opened. */
+  status: 'new' | 'resumed' | 'replaced';
+  reason: string | null;
+}
+
+export interface SessionRecord {
+  id: string;
+  appId: string;
+  providerId: string;
+  providerSessionId: string;
+  workspace: string;
+  permissionMode: PermissionMode | null;
+  createdAt: string;
+  updatedAt: string;
+  /** Null until the first prompt. Some providers cannot reopen a session that was never prompted. */
+  lastTurn: { turnId: string; status: 'running' | 'completed' | 'cancelled' | 'failed'; startedAt: string; endedAt: string | null } | null;
+}
+
+export interface SavedSession extends Omit<SessionRecord, 'lastTurn'> {
+  open: boolean;
+  /** 'interrupted': the process ended during the turn. It is never retried automatically. */
+  lastTurn: { turnId: string; status: 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted'; startedAt: string; endedAt: string | null } | null;
+}
+
+export interface SessionStore {
+  get(id: string): SessionRecord | null | Promise<SessionRecord | null>;
+  save(record: SessionRecord): unknown;
+  delete(id: string): boolean | Promise<boolean>;
+  list(filter: { appId?: string }): SessionRecord[] | Promise<SessionRecord[]>;
+}
+export function createMemorySessionStore(): SessionStore;
+/** One application process per file. A damaged file throws 'storage_error' and is left unchanged. */
+export function createJsonFileSessionStore(file: string): SessionStore;
+
+export interface ApprovalChange {
+  path: string | null;
+  operation: 'add' | 'update' | 'delete';
+  /** Whole file or one hunk, as the provider reports it. A file may have several entries. */
+  oldText: string | null;
+  newText: string | null;
+  truncated: boolean;
+}
+
+/** `event.approval` of a `permission.request`. Provider content: show it as text, never as markup. */
+export interface ApprovalDetails {
+  toolCallId: string | null;
+  title: string | null;
+  name: string | null;
+  kind: string | null;
+  /** Exactly as the provider reports it. */
+  command: unknown;
+  cwd: string | null;
+  locations: Array<{ path: string; line?: number }>;
+  rawInput: unknown;
+  changes: ApprovalChange[];
+  /** 'unknown': the provider reports no diff for this kind of request; a command may still change files. */
+  changesStatus: 'complete' | 'partial' | 'missing' | 'unknown';
+  truncated: boolean;
+  redactedKeys: string[];
+  /** False when something was cut, withheld or missing. It does not say that the request is safe. */
+  complete: boolean;
 }
 
 export interface TurnSecurity {
@@ -121,6 +205,13 @@ export interface AgentSession {
    * Errors thrown by run carry `outcome` (RunOutcome) and, with a budget, `budget` (BudgetStatus).
    */
   run(input: { prompt: string; onEvent?: (event: AgentEvent) => void; signal?: AbortSignal; model?: string; timeoutMs?: number; externalRunId?: string }): Promise<RunResult>;
+  /** Provider session id, for diagnostics. Use `id` to restore. */
+  readonly providerSessionId: string | null;
+  readonly workspace: string | null;
+  readonly permissionMode: PermissionMode | null;
+  readonly resume: SessionResume;
+  /** Between turns only. Rejects when the provider does not confirm the mode. */
+  setPermissionMode(mode: PermissionMode): Promise<PermissionMode>;
   /** Budget counters and limits of this session (all turns). */
   budgetStatus(): BudgetStatus;
   cancel(): boolean;
@@ -133,7 +224,13 @@ export interface NativeAgent {
    * Secured profiles ('skill-porting', 'restricted') run in a private, verified provider job and refuse
    * resume. A provider without verified security for the profile fails with kind 'security_blocked'.
    */
-  createSession(input?: { providerId?: string; resumeSessionId?: string | null; profile?: ProfileId; workspace?: string; background?: boolean; externalRunId?: string; budget?: BudgetLimits }): Promise<AgentSession>;
+  createSession(input?: { providerId?: string; resumeSessionId?: string | null; resumePolicy?: ResumePolicy; permissionMode?: PermissionMode | null; profile?: ProfileId; workspace?: string; background?: boolean; externalRunId?: string; budget?: BudgetLimits }): Promise<AgentSession>;
+  listSavedSessions(): Promise<SavedSession[]>;
+  /** Reopen a saved session, always strictly: throws 'resume_failed' and keeps the record. */
+  restoreSession(id: string, input?: { background?: boolean; externalRunId?: string; budget?: BudgetLimits }): Promise<AgentSession>;
+  forgetSession(id: string): Promise<boolean>;
+  describePermissionModes(providerId?: string): { provider: string; modes: PermissionMode[]; osIsolation: false; limitations: string[] };
+  describePersonalSkills(providerId?: string): { provider: string; policy: 'provider-default' | 'disabled'; canDisable: true | 'unknown'; limitations: string[] };
   listProviders(): Promise<unknown[]>;
   registerProvider(provider: unknown): unknown;
   /** Security description of a provider in a profile, without running verification. */

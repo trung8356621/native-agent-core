@@ -1,6 +1,6 @@
 'use strict';
 
-const { createAgent, NativeAgent, SESSION_STATES } = require('./core/agent');
+const { createAgent, NativeAgent, SESSION_STATES, RESUME_POLICIES } = require('./core/agent');
 const { buildBuiltinProviders, CLIENT_INFO } = require('./providers/builtin');
 const status = require('./providers/status');
 const sessionConfig = require('./providers/session-config');
@@ -17,6 +17,8 @@ const { runInteractiveAuth } = require('./runtime/interactive-auth');
 const { collectEmbeddedInputs, EMBEDDED_NOTE } = require('./acp/embedded-inputs');
 const { createSafeStorageCredentialStore } = require('./electron/safe-storage');
 const { EVENT_TYPES } = require('./session/events');
+const sessionStore = require('./session/store');
+const { PERMISSION_MODES } = require('./session/permission-modes');
 const skills = require('./skills');
 const security = require('./security');
 const { SecuredConnection, createSecuredConnection } = require('./providers/secured-connection');
@@ -109,4 +111,9 @@ module.exports = {
   // Backward-compatibility contract (0.2.0)
   CONTRACT_VERSION: compat.CONTRACT_VERSION,
   compatibility: compat,
+  // Durable, strictly resumable sessions (0.3.0, additive)
+  RESUME_POLICIES,
+  PERMISSION_MODES,
+  createMemorySessionStore: sessionStore.createMemorySessionStore,
+  createJsonFileSessionStore: sessionStore.createJsonFileSessionStore,
 };

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 — Unreleased
+
+Durable sessions for hosts that keep native agent sessions open, see [docs/DURABLE_SESSIONS.md](docs/DURABLE_SESSIONS.md). Additive; defaults are those of 0.2.0 except where noted:
+
+- `resumePolicy: 'strict' | 'fallback'` on `createAgent` and `createSession`. `strict` rejects with `resume_failed` instead of opening a new session. The default still opens one, and now reports it (`session.resume`, `session.resume_failed`).
+- `sessionStore`, `createJsonFileSessionStore()`, `createMemorySessionStore()`, `listSavedSessions()`, `restoreSession()`, `forgetSession()`.
+- `permissionMode` (`read-only`, `workspace-write`), `session.setPermissionMode()`, `describePermissionModes()`. Set and confirmed before every turn.
+- `approval` on permission requests: command, folder, paths, diffs and what is missing.
+- `finalText`, `finalSource`, `finalComplete` and `messages` on run results. `text` is unchanged. `message.delta` carries `messageId` when the runtime sends one.
+- `personalSkills: 'disabled'` and `describePersonalSkills()` (Codex).
+- Behavior change: `createSession({ workspace })` is honored in the `standard` profile and must be an existing absolute folder. It was ignored before.
+- Behavior change: a Codex session resumed without `permissionMode` is set to `read-only`, so permissions restored by the runtime are not taken over.
+- Fixed: sessions opened at the same time could start two runtime processes for one provider; a session that failed to open stayed registered; the late exit of a replaced runtime unregistered its successor.
+
 ## 0.2.0 — Unreleased (release review pending)
 
 Provider authentication and consumer SDK, see [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md):
