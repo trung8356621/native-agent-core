@@ -69,7 +69,7 @@ A workspace is a working directory, not a boundary. What a runtime can reach out
 | Mode | Codex |
 |---|---|
 | `read-only` | Asks before edits, commands that need more access, and network access. |
-| `workspace-write` | Edits and runs commands inside the workspace **without asking**; asks for anything beyond it. |
+| `workspace-write` | May edit and run commands inside the workspace **without asking**; asks for anything beyond it. |
 
 - Core sets the mode, reads it back, and repeats this before every turn. If the runtime does not offer or confirm the
   mode, the call fails with `permission_mode_unavailable`; it never continues in another mode.
@@ -77,6 +77,8 @@ A workspace is a working directory, not a boundary. What a runtime can reach out
 - `session.setPermissionMode(mode)` works between turns only (`busy` otherwise).
 - Codex modes that approve their own requests (`agent`) or remove the sandbox (`agent-full-access`) are not available.
 - `describePermissionModes(providerId)` lists modes and limitations. `osIsolation` is always `false`.
+- On Windows without a Codex sandbox (seen with Codex 0.180.0 and a private profile), Codex asks before edits in
+  `workspace-write` too. Do not rely on either behavior.
 - A mode does not replace `permissionPolicy`. With the default policy every request is still rejected.
 
 ## Approval requests
@@ -96,6 +98,7 @@ A `permission.request` event (`event.type === 'approval.required'`) carries `app
 
 - Runtimes announce a file change with its diff and then ask with paths only. Core joins both by `toolCallId`.
 - Show the content as text, never as markup. Offer a "changes not shown" warning when `complete` is `false`.
+- A turn waits for as long as the user takes, up to `timeoutMs`; pass a `timeoutMs` that leaves time to decide.
 - Rejecting a request can end the turn: Codex reports the turn as `cancelled`. Send a new prompt to continue.
 
 ## Final answer
@@ -113,10 +116,11 @@ A `permission.request` event (`event.type === 'approval.required'`) carries `app
 
 `createAgent({ personalSkills: 'disabled' })` hides the skills in the user's own folders. For Codex, Core lists the
 skills, disables each one for this runtime only, lists them again, and refuses to start (`isolation_unavailable`) if
-one is still enabled. The user's files and `~/.codex` are not changed. Other providers have no verified way and refuse.
+one is still enabled. Plugins of the signed-in account, which bring their own skills, are turned off too. The user's files and `~/.codex` are not changed. Other providers have no verified way and refuse.
 
 This is not isolation. Codex still scans the folder, and a skill installed after the runtime started is active until
-the next start. Repository and built-in skills stay active. See `describePersonalSkills(providerId)`.
+the next start. Repository and built-in skills stay active. **Connectors of the
+signed-in account (Google Drive, GitHub, …) are not skills and stay available to Codex.** See `describePersonalSkills(providerId)`.
 
 ## Errors
 

@@ -15,6 +15,8 @@ const CODEX_PERSONAL_SKILLS = Object.freeze({
     'Personal skills are disabled one by one when the runtime starts; a skill added later is active until the next start.',
     'Codex still scans the personal skills folder. This is not a file access boundary.',
     'Repository and built-in skills stay active.',
+    'Plugins of the signed-in account are turned off by a Codex setting that is not read back.',
+    'Connectors of the signed-in account (for example Google Drive) are not skills and are not turned off.',
   ]),
 });
 
@@ -75,14 +77,17 @@ async function personalSkillRules(options) {
   return rules;
 }
 
-/** Adds the rules to an existing CODEX_CONFIG value (JSON), which the ACP adapter applies to every session. */
+/**
+ * Adds the rules to an existing CODEX_CONFIG value (JSON), which the ACP adapter applies to every session.
+ * Plugins of the signed-in account bring their own skills, so they are turned off as well.
+ */
 function withSkillRules(existing, rules) {
   let config = {};
   if (existing) {
     try { config = JSON.parse(existing); } catch (err) { throw unavailable('CODEX_CONFIG is not valid JSON.', err); }
   }
   const skills = config.skills || {};
-  return JSON.stringify({ ...config, skills: { ...skills, config: [...(Array.isArray(skills.config) ? skills.config : []), ...rules] } });
+  return JSON.stringify({ ...config, features: { ...config.features, plugins: false }, skills: { ...skills, config: [...(Array.isArray(skills.config) ? skills.config : []), ...rules] } });
 }
 
 module.exports = { CODEX_PERSONAL_SKILLS, listSkills, personalSkillRules, withSkillRules };

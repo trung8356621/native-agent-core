@@ -265,7 +265,7 @@ function buildBuiltinProviders({
       const skillRules = await personalSkillRules({ command, cwd, env: { ...filteredEnv(), CODEX_HOME: ensureDir(path.join(runtimeDir, 'codex-profile')) } });
       return { skillRules };
     },
-    connect(detected, policy, { skillRules = [] } = {}) {
+    connect(detected, policy, { skillRules = null } = {}) {
       const cwd = path.join(runtimeDir, 'codex-home');
       const logs = path.join(runtimeDir, 'codex-logs');
       fs.mkdirSync(cwd, { recursive: true });
@@ -278,7 +278,7 @@ function buildBuiltinProviders({
         CODEX_HOME: ensureDir(path.join(runtimeDir, 'codex-profile')),
       };
       if (detected.codex) envOut.CODEX_PATH = detected.codex;
-      if (skillRules.length) envOut.CODEX_CONFIG = withSkillRules(envOut.CODEX_CONFIG, skillRules);
+      if (skillRules) envOut.CODEX_CONFIG = withSkillRules(envOut.CODEX_CONFIG, skillRules);
       delete envOut.CODEX_API_KEY;
       delete envOut.OPENAI_API_KEY;
       delete envOut.DEFAULT_AUTH_REQUEST;

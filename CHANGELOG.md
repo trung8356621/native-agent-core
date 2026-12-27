@@ -9,7 +9,7 @@ Durable sessions for hosts that keep native agent sessions open, see [docs/DURAB
 - `permissionMode` (`read-only`, `workspace-write`), `session.setPermissionMode()`, `describePermissionModes()`. Set and confirmed before every turn.
 - `approval` on permission requests: command, folder, paths, diffs and what is missing.
 - `finalText`, `finalSource`, `finalComplete` and `messages` on run results. `text` is unchanged. `message.delta` carries `messageId` when the runtime sends one.
-- `personalSkills: 'disabled'` and `describePersonalSkills()` (Codex).
+- `personalSkills: 'disabled'` and `describePersonalSkills()` (Codex; also turns off account plugins).
 - Behavior change: `createSession({ workspace })` is honored in the `standard` profile and must be an existing absolute folder. It was ignored before.
 - Behavior change: a Codex session resumed without `permissionMode` is set to `read-only`, so permissions restored by the runtime are not taken over.
 - Fixed: sessions opened at the same time could start two runtime processes for one provider; a session that failed to open stayed registered; the late exit of a replaced runtime unregistered its successor.

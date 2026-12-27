@@ -346,6 +346,7 @@ test('personal skills: confirmed rules, or no start', async (t) => {
   const merged = JSON.parse(withSkillRules('{"a":1,"skills":{"config":[{"name":"x","enabled":false}]}}', rules));
   assert.equal(merged.a, 1);
   assert.equal(merged.skills.config.length, 3);
+  assert.deepEqual(JSON.parse(withSkillRules('{"features":{"apps":false}}', [])).features, { apps: false, plugins: false });
 
   let received;
   const provider = { async disablePersonalSkills() { return { skillRules: rules }; } };
